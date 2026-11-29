@@ -69,6 +69,8 @@ jobs:
           SP_RUNMODE: test
         ports:
           - 4000:4000
+        # The image's HEALTHCHECK (`solidping healthcheck`) makes the runner wait for a healthy
+        # service before the first step.
     env:
       TF_ACC: "1"
       SOLIDPING_ENDPOINT: http://localhost:4000
@@ -97,13 +99,6 @@ jobs:
           echo "TF_ACC_TERRAFORM_PATH=$(which tofu)" >> "$GITHUB_ENV"
           echo "TF_ACC_PROVIDER_NAMESPACE=hashicorp" >> "$GITHUB_ENV"
           echo "TF_ACC_PROVIDER_HOST=registry.opentofu.org" >> "$GITHUB_ENV"
-      - name: Wait for SolidPing
-        run: |
-          for _ in $(seq 1 60); do
-            curl -fsS "$SOLIDPING_ENDPOINT/api/mgmt/version" && exit 0
-            sleep 2
-          done
-          echo "::error::SolidPing did not start" && exit 1
       - run: go test ./... -count=1 -timeout 15m -v
 
   # Single required status check of the `main` ruleset: green only when every job above is.
