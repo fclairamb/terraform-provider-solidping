@@ -50,6 +50,41 @@ resource "solidping_check" "database" {
   })
 }
 
+# Dependencies: while the database check has an open incident, the API check's own incident
+# is paging-suppressed and rolls up into the database check (kind = "hard"; "soft" would be
+# informational correlation only, with the API check still paging).
+#
+# Omit `dependencies` entirely to leave existing dependencies unmanaged; set it — even to
+# [] — to reconcile them exactly (missing edges created, changed `kind`/`description`
+# updated, extra edges deleted). Omitting a `description` (or setting "") clears it on
+# the server.
+#
+# The parent must already exist in the same organization: reference it by
+# `solidping_check.<name>.slug` so Terraform orders the creation.
+resource "solidping_check" "api" {
+  name   = "API"
+  type   = "http"
+  period = "00:01:00"
+
+  dependencies = [
+    {
+      parent_slug = solidping_check.database.slug
+      kind        = "hard"
+      description = "downstream of the database"
+    },
+  ]
+
+  config = jsonencode({
+    url     = "https://api.acme.com/health"
+    headers = { "Accept" = "application/json" }
+  })
+
+  labels = {
+    env  = "prod"
+    team = "web"
+  }
+}
+
 variable "monitor_password" {
   type      = string
   sensitive = true
@@ -68,6 +103,21 @@ variable "monitor_password" {
 
 - `check_group_uid` (String) UID of the check group this check belongs to.
 - `config_sensitive` (String, Sensitive) Secret configuration keys, as a JSON object merged over `config` when the check is written. Never read back from the server. Removing a key clears the stored secret.
+- `dependencies` (Attributes Set) Outgoing dependencies: the checks this check depends on. Only OUTGOING edges can be declared here; a check that depends on this one declares the edge in its own `dependencies`. Each element needs `parent_slug` (the parent check's `slug`) and `kind`.
+
+**Managed vs unmanaged:** omit the attribute entirely to leave existing dependencies untouched (they are not managed and never show as drift) — unlike `labels`, omitting `dependencies` never removes edges. Set it — even to `[]` — to reconcile the dependencies exactly: missing edges are created, changed `kind` or `description` are updated, and removed edges are deleted.
+
+**`kind`:** `hard` means that while the parent has an open incident, this check's incident is paging-suppressed and rolls up into the parent (cascade rollup, depth 10 over hard edges); `soft` is informational correlation only and this check still pages.
+
+**`description`:** note attached to the edge. Omitting it (or setting it to `""`) clears it on the server.
+
+**Ordering:** the parent must already exist in the same organization. Reference it by `solidping_check.<name>.slug` so Terraform orders the creation.
+
+**Import:** `terraform import` leaves `dependencies` unmanaged until you write the block; the first apply then adopts matching edges and DELETES the rest — review your edges before the first apply.
+
+**Re-adding an edge:** deleting then re-adding the same parent/child pair fails on current SolidPing servers (known issue); when you plan to re-add an edge, omit the attribute (unmanage) instead of setting `[]` (delete).
+
+**Partial failures:** if adding dependencies fails partway, the check itself may already have been created; the next apply retries the whole create and may fail on the existing slug until the leftover check is removed. The API may attach advisory warnings to hard dependencies (e.g. confirmation margin too short); the provider logs them at WARN level. (see [below for nested schema](#nestedatt--dependencies))
 - `description` (String) What this check monitors.
 - `enabled` (Boolean) Whether the check runs. Defaults to `true`.
 - `escalation_policy_uid` (String) UID of the escalation policy assigned to this check. When omitted, the check inherits its group's policy, then the organization default.
@@ -82,6 +132,18 @@ variable "monitor_password" {
 ### Read-Only
 
 - `id` (String) UID of the check.
+
+<a id="nestedatt--dependencies"></a>
+### Nested Schema for `dependencies`
+
+Required:
+
+- `kind` (String) Whether the parent's failure suppresses this check's paging: `hard` rolls this check's incident up into the parent's and silences its notifications while the parent incident is open; `soft` is informational only and this check still pages.
+- `parent_slug` (String) Slug of the check this check depends on (the parent).
+
+Optional:
+
+- `description` (String) Note attached to the dependency. Omitting it (or setting it to `""`) clears it.
 
 ## Import
 

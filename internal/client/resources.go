@@ -55,6 +55,68 @@ func (c *Client) DeleteCheck(ctx context.Context, uid string) error {
 	return c.do(ctx, http.MethodDelete, c.orgPath("checks", uid), nil, nil)
 }
 
+// DependencyCheckRef is the parentCheck/childCheck object of a dependency edge.
+type DependencyCheckRef struct {
+	UID  string `json:"uid"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
+// Dependency is one edge between two checks (child -> parent, "depends on").
+type Dependency struct {
+	UID         string             `json:"uid"`
+	ParentCheck DependencyCheckRef `json:"parentCheck"`
+	Kind        string             `json:"kind"`
+	Description string             `json:"description"`
+}
+
+// DependencyWarning is an advisory the API attaches to a dependency (e.g. the
+// confirmation margin of a hard dependency is too short).
+type DependencyWarning struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// ListCheckDependencies returns the child's outgoing edges (dependsOn) and any
+// advisory warnings the API attached to them. The dependedOnBy half of the
+// response is intentionally ignored.
+func (c *Client) ListCheckDependencies(ctx context.Context, childUIDOrSlug string) ([]Dependency, []DependencyWarning, error) {
+	var out struct {
+		Data struct {
+			DependsOn []Dependency        `json:"dependsOn"`
+			Warnings  []DependencyWarning `json:"warnings"`
+		} `json:"data"`
+	}
+
+	err := c.do(ctx, http.MethodGet,
+		c.orgPath("checks", childUIDOrSlug, "dependencies"), nil, &out)
+
+	return out.Data.DependsOn, out.Data.Warnings, err
+}
+
+// CreateCheckDependency adds a dependency edge. parentCheckUid accepts a uid or a slug.
+func (c *Client) CreateCheckDependency(ctx context.Context, childUIDOrSlug string, body Payload) (*Dependency, error) {
+	var out Dependency
+
+	return &out, c.do(ctx, http.MethodPost,
+		c.orgPath("checks", childUIDOrSlug, "dependencies"), body, &out)
+}
+
+// UpdateCheckDependency patches kind/description of an edge. description omitted = unchanged,
+// "" = clear.
+func (c *Client) UpdateCheckDependency(ctx context.Context, childUIDOrSlug, edgeUID string, body Payload) (*Dependency, error) {
+	var out Dependency
+
+	return &out, c.do(ctx, http.MethodPatch,
+		c.orgPath("checks", childUIDOrSlug, "dependencies", edgeUID), body, &out)
+}
+
+// DeleteCheckDependency removes a dependency edge.
+func (c *Client) DeleteCheckDependency(ctx context.Context, childUIDOrSlug, edgeUID string) error {
+	return c.do(ctx, http.MethodDelete,
+		c.orgPath("checks", childUIDOrSlug, "dependencies", edgeUID), nil, nil)
+}
+
 // Channel is a notification channel.
 type Channel struct {
 	UID                 string         `json:"uid"`

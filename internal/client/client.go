@@ -86,6 +86,13 @@ func IsNotFound(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound
 }
 
+// IsConflict tells whether err is a 409 from the API.
+func IsConflict(err error) bool {
+	var apiErr *APIError
+
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict
+}
+
 // orgPath builds `/api/v1/orgs/{org}/...` from path segments, escaping each.
 func (c *Client) orgPath(segments ...string) string {
 	parts := make([]string, 0, len(segments))

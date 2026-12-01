@@ -2,11 +2,15 @@ package provider
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -15,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 
 	"github.com/fclairamb/terraform-provider-solidping/internal/client"
 )
@@ -47,6 +52,29 @@ type checkModel struct {
 	Labels              types.Map            `tfsdk:"labels"`
 	CheckGroupUID       types.String         `tfsdk:"check_group_uid"`
 	EscalationPolicyUID types.String         `tfsdk:"escalation_policy_uid"`
+	Dependencies        types.Set            `tfsdk:"dependencies"`
+}
+
+// dependencyElement is the shape of one `dependencies` entry as written in the
+// configuration (parent_slug is the key into the reconcile map).
+type dependencyElement struct {
+	ParentSlug  types.String `tfsdk:"parent_slug"`
+	Kind        types.String `tfsdk:"kind"`
+	Description types.String `tfsdk:"description"`
+}
+
+// dependencyModel is one edge as tracked by the provider (keyed by parent slug).
+type dependencyModel struct {
+	Kind        types.String `tfsdk:"kind"`
+	Description types.String `tfsdk:"description"`
+}
+
+var dependenciesElementType = types.ObjectType{
+	AttrTypes: map[string]attr.Type{
+		"parent_slug": types.StringType,
+		"kind":        types.StringType,
+		"description": types.StringType,
+	},
 }
 
 func newCheckResource() resource.Resource { return &checkResource{} }
@@ -150,6 +178,54 @@ func (r *checkResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 				Optional: true,
 				MarkdownDescription: "UID of the escalation policy assigned to this check. " +
 					"When omitted, the check inherits its group's policy, then the organization default.",
+			},
+			"dependencies": schema.SetNestedAttribute{
+				Optional: true,
+				Validators: []validator.Set{
+					dependencyDuplicateValidator{},
+				},
+				MarkdownDescription: "Outgoing dependencies: the checks this check depends on. Only OUTGOING edges " +
+					"can be declared here; a check that depends on this one declares the edge in its own `dependencies`. " +
+					"Each element needs `parent_slug` (the parent check's `slug`) and `kind`.\n\n" +
+					"**Managed vs unmanaged:** omit the attribute entirely to leave existing dependencies untouched " +
+					"(they are not managed and never show as drift) — unlike `labels`, omitting `dependencies` never " +
+					"removes edges. Set it — even to `[]` — to reconcile the dependencies exactly: missing edges are " +
+					"created, changed `kind` or `description` are updated, and removed edges are deleted.\n\n" +
+					"**`kind`:** `hard` means that while the parent has an open incident, this check's incident " +
+					"is paging-suppressed and rolls up into the parent (cascade rollup, depth 10 over hard " +
+					"edges); `soft` is informational correlation only and this check still pages.\n\n" +
+					"**`description`:** note attached to the edge. Omitting it (or setting it to `\"\"`) clears it on the server.\n\n" +
+					"**Ordering:** the parent must already exist in the same organization. Reference it by " +
+					"`solidping_check.<name>.slug` so Terraform orders the creation.\n\n" +
+					"**Import:** `terraform import` leaves `dependencies` unmanaged until you write the block; " +
+					"the first apply then adopts matching edges and DELETES the rest — review your edges before " +
+					"the first apply.\n\n" +
+					"**Re-adding an edge:** deleting then re-adding the same parent/child pair fails on current " +
+					"SolidPing servers (known issue); when you plan to re-add an edge, omit the attribute " +
+					"(unmanage) instead of setting `[]` (delete).\n\n" +
+					"**Partial failures:** if adding dependencies fails partway, the check itself may already " +
+					"have been created; the next apply retries the whole create and may fail on the " +
+					"existing slug until the leftover check is removed. The API may attach advisory warnings " +
+					"to hard dependencies (e.g. confirmation margin too short); the provider logs them at WARN level.",
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"parent_slug": schema.StringAttribute{
+							Required:            true,
+							MarkdownDescription: "Slug of the check this check depends on (the parent).",
+						},
+						"kind": schema.StringAttribute{
+							Required: true,
+							MarkdownDescription: "Whether the parent's failure suppresses this check's paging: `hard` rolls this " +
+								"check's incident up into the parent's and silences its notifications while the parent incident " +
+								"is open; `soft` is informational only and this check still pages.",
+							Validators: []validator.String{stringvalidator.OneOf("hard", "soft")},
+						},
+						"description": schema.StringAttribute{
+							Optional:            true,
+							MarkdownDescription: "Note attached to the dependency. Omitting it (or setting it to `\"\"`) clears it.",
+						},
+					},
+				},
 			},
 		},
 	}
@@ -269,6 +345,286 @@ func (m *checkModel) apply(ctx context.Context, check *client.Check, diags *diag
 	}
 }
 
+// dependencyDuplicateValidator rejects a `dependencies` set containing the same parent_slug twice.
+type dependencyDuplicateValidator struct{}
+
+func (v dependencyDuplicateValidator) Description(_ context.Context) string {
+	return "each parent_slug must appear at most once in dependencies"
+}
+
+func (v dependencyDuplicateValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v dependencyDuplicateValidator) ValidateSet(
+	ctx context.Context, req validator.SetRequest, resp *validator.SetResponse,
+) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+
+	var elems []dependencyElement
+
+	resp.Diagnostics.Append(req.ConfigValue.ElementsAs(ctx, &elems, false)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	seen := map[string]bool{}
+	duplicated := []string{}
+	for _, e := range elems {
+		// Unknown parent slugs (references to computed attributes during
+		// validate) cannot be compared yet; uniqueness is checked once known.
+		if e.ParentSlug.IsNull() || e.ParentSlug.IsUnknown() {
+			continue
+		}
+
+		slug := e.ParentSlug.ValueString()
+		if seen[slug] {
+			duplicated = append(duplicated, slug)
+		}
+
+		seen[slug] = true
+	}
+
+	if len(duplicated) > 0 {
+		resp.Diagnostics.AddError("Duplicate dependencies",
+			fmt.Sprintf("`dependencies` contains the same parent check more than once: %s. "+
+				"Each parent_slug may appear at most once.",
+				strings.Join(duplicated, ", ")))
+	}
+}
+
+// desiredDependencies decodes the planned set into slug -> value. A null/unknown
+// set means the dependencies are unmanaged (nil).
+func desiredDependencies(ctx context.Context, plan types.Set, diags *diag.Diagnostics) map[string]dependencyModel {
+	if plan.IsNull() || plan.IsUnknown() {
+		return nil
+	}
+
+	var elems []dependencyElement
+
+	diags.Append(plan.ElementsAs(ctx, &elems, false)...)
+	if diags.HasError() {
+		return nil
+	}
+
+	out := map[string]dependencyModel{}
+	for _, e := range elems {
+		// Defensive last-wins on duplicates; the validator already blocks them.
+		out[e.ParentSlug.ValueString()] = dependencyModel{
+			Kind:        e.Kind,
+			Description: e.Description,
+		}
+	}
+
+	return out
+}
+
+// dependencyNeedsUpdate reports whether the server edge must be PATCHed to match want.
+// kind is always planned (required attribute) and description is always sent, so an
+// omitted description clears the server-side note.
+func dependencyNeedsUpdate(cur *client.Dependency, want dependencyModel) bool {
+	return cur.Kind != want.Kind.ValueString() ||
+		cur.Description != stringOrEmpty(want.Description)
+}
+
+// syncDependencies reconciles the child's dependsOn set to the plan. A null/unknown plan is a
+// no-op (the caller decides what to store). Every error is reported into diags.
+func (r *checkResource) syncDependencies(
+	ctx context.Context, childUID string, plan types.Set, diags *diag.Diagnostics,
+) {
+	desired := desiredDependencies(ctx, plan, diags)
+	if diags.HasError() || desired == nil {
+		return
+	}
+
+	current, warnings, err := r.api.ListCheckDependencies(ctx, childUID)
+	logDependencyWarnings(ctx, warnings)
+	if err != nil {
+		addAPIError(diags, "read the dependencies of the check", err)
+
+		return
+	}
+
+	bySlug := map[string]*client.Dependency{}
+	for i := range current {
+		bySlug[current[i].ParentCheck.Slug] = &current[i]
+	}
+
+	for slug, want := range desired {
+		cur, exists := bySlug[slug]
+		if !exists {
+			body := client.Payload{
+				"parentCheckUid": slug,
+				"kind":           want.Kind.ValueString(),
+				"description":    stringOrEmpty(want.Description),
+			}
+
+			if _, err := r.api.CreateCheckDependency(ctx, childUID, body); err != nil {
+				// 409 = the edge appeared out-of-band or concurrently: adopt it instead.
+				if client.IsConflict(err) {
+					if again, _, err2 := r.api.ListCheckDependencies(ctx, childUID); err2 == nil {
+						for i := range again {
+							if again[i].ParentCheck.Slug == slug {
+								cur = &again[i]
+								exists = true
+							}
+						}
+					}
+				}
+
+				if !exists {
+					addDependencyError(diags, "add", slug, err)
+
+					return
+				}
+				// fall through to patch/adopt
+			}
+		}
+
+		if exists {
+			if dependencyNeedsUpdate(cur, want) {
+				body := client.Payload{
+					"kind":        want.Kind.ValueString(),
+					"description": stringOrEmpty(want.Description),
+				}
+
+				if _, err := r.api.UpdateCheckDependency(ctx, childUID, cur.UID, body); err != nil {
+					addDependencyError(diags, "update", slug, err)
+
+					return
+				}
+			}
+
+			delete(bySlug, slug)
+		}
+	}
+
+	for slug, stale := range bySlug {
+		if err := r.api.DeleteCheckDependency(ctx, childUID, stale.UID); err != nil && !client.IsNotFound(err) {
+			addDependencyError(diags, "remove", slug, err)
+
+			return
+		}
+	}
+}
+
+// applyDependencies builds the state set from a server read, preserving the null-vs-empty
+// spelling of description from the prior (plan/state) value. After the sync the server
+// value always equals the planned value, so this converges.
+func applyDependencies(ctx context.Context, prior types.Set, server []client.Dependency, diags *diag.Diagnostics) types.Set {
+	priorBySlug := map[string]dependencyModel{}
+	if !prior.IsNull() && !prior.IsUnknown() {
+		var priorElems []dependencyElement
+
+		diags.Append(prior.ElementsAs(ctx, &priorElems, false)...)
+		if diags.HasError() {
+			return prior
+		}
+
+		for _, e := range priorElems {
+			priorBySlug[e.ParentSlug.ValueString()] = dependencyModel{
+				Kind:        e.Kind,
+				Description: e.Description,
+			}
+		}
+	}
+
+	out := []dependencyElement{}
+	for _, d := range server {
+		prior := types.StringNull()
+		if before, ok := priorBySlug[d.ParentCheck.Slug]; ok {
+			prior = before.Description
+		}
+
+		out = append(out, dependencyElement{
+			ParentSlug:  types.StringValue(d.ParentCheck.Slug),
+			Kind:        types.StringValue(d.Kind),
+			Description: optionalString(d.Description, prior),
+		})
+	}
+
+	if len(out) == 0 && prior.IsNull() {
+		return types.SetNull(dependenciesElementType)
+	}
+
+	value, d := types.SetValueFrom(ctx, dependenciesElementType, out)
+	diags.Append(d...)
+
+	return value
+}
+
+// logDependencyWarnings surfaces the API's advisory dependency warnings as WARN logs.
+func logDependencyWarnings(ctx context.Context, warnings []client.DependencyWarning) {
+	for _, w := range warnings {
+		tflog.Warn(ctx, "SolidPing dependency warning",
+			map[string]any{"code": w.Code, "message": w.Message})
+	}
+}
+
+// addDependencyError reports an edge mutation error, translating misleading server codes
+// into actionable hints.
+func addDependencyError(diags *diag.Diagnostics, action, parentSlug string, err error) {
+	var apiErr *client.APIError
+
+	if errors.As(err, &apiErr) && apiErr.Code == "DEPENDENCY_CROSS_ORG" {
+		diags.AddError("SolidPing API error",
+			fmt.Sprintf("Could not %s the dependency on `%s`: %s. "+
+				"The parent check `%s` was not found or belongs to a different organization; "+
+				"make sure the parent exists and reference it by `solidping_check.<name>.slug`.",
+				action, parentSlug, err.Error(), parentSlug))
+
+		return
+	}
+
+	if errors.As(err, &apiErr) && apiErr.Status == 500 && apiErr.Code == "INTERNAL_ERROR" && action == "add" {
+		diags.AddError("SolidPing API error",
+			fmt.Sprintf("Could not %s the dependency on `%s`: %s. "+
+				"SolidPing currently cannot re-create a dependency pair that was previously deleted "+
+				"(known server issue); omit the dependency to unmanage instead of deleting it.",
+				action, parentSlug, err.Error()))
+
+		return
+	}
+
+	addAPIError(diags, action+" the dependency on `"+parentSlug+"`", err)
+}
+
+// finalizeDependencies runs the shared dependency tail of Create/Update: error on unknown
+// parents, no-op on an unmanaged set, otherwise sync to the plan and read the edges back.
+func (r *checkResource) finalizeDependencies(
+	ctx context.Context, uid string, plan types.Set, diags *diag.Diagnostics,
+) types.Set {
+	switch {
+	case plan.IsUnknown():
+		// Defensive: parents apply before children, so referenced slugs are
+		// resolved by now; this should not be reachable.
+		diags.AddError("Dependencies unknown",
+			"`dependencies` still contains unknown values at apply time. "+
+				"This should not happen — please report it with your configuration.")
+
+		return plan
+	case plan.IsNull():
+		return types.SetNull(dependenciesElementType) // unmanaged; leave server edges
+	default:
+		r.syncDependencies(ctx, uid, plan, diags)
+		if diags.HasError() {
+			return plan
+		}
+
+		deps, _, err := r.api.ListCheckDependencies(ctx, uid)
+		// Warnings were already logged by syncDependencies; do not repeat them.
+		if err != nil {
+			addAPIError(diags, "read the dependencies of the check", err)
+
+			return plan
+		}
+
+		return applyDependencies(ctx, plan, deps, diags)
+	}
+}
+
 func (r *checkResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan, config checkModel
 
@@ -292,6 +648,12 @@ func (r *checkResource) Create(ctx context.Context, req resource.CreateRequest, 
 	}
 
 	plan.apply(ctx, check, &resp.Diagnostics)
+
+	plan.Dependencies = r.finalizeDependencies(ctx, check.UID, plan.Dependencies, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -319,6 +681,25 @@ func (r *checkResource) Read(ctx context.Context, req resource.ReadRequest, resp
 
 	state.apply(ctx, check, &resp.Diagnostics)
 	state.Config = refreshJSONAttr(state.Config, "config", check.Config, check.ConfigPrivateKeys, &resp.Diagnostics)
+
+	if !state.Dependencies.IsNull() && !state.Dependencies.IsUnknown() {
+		deps, warnings, err := r.api.ListCheckDependencies(ctx, state.ID.ValueString())
+		logDependencyWarnings(ctx, warnings)
+		if client.IsNotFound(err) {
+			resp.State.RemoveResource(ctx) // check deleted mid-read
+
+			return
+		}
+
+		if err != nil {
+			addAPIError(&resp.Diagnostics, "read the dependencies of the check", err)
+
+			return
+		}
+
+		state.Dependencies = applyDependencies(ctx, state.Dependencies, deps, &resp.Diagnostics)
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -346,6 +727,12 @@ func (r *checkResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	}
 
 	plan.apply(ctx, check, &resp.Diagnostics)
+
+	plan.Dependencies = r.finalizeDependencies(ctx, state.ID.ValueString(), plan.Dependencies, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 

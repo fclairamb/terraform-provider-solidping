@@ -618,3 +618,347 @@ resource "solidping_check" "test" {
 		},
 	})
 }
+
+func TestAccCheckResource_dependencies(t *testing.T) {
+	suffix := acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	name := "solidping_check.c"
+	slugA := "tf-acc-dep-a-" + suffix
+	slugB := "tf-acc-dep-b-" + suffix
+	slugD := "tf-acc-dep-d-" + suffix
+
+	// parents is the always-present block of parent checks a, b and d.
+	parents := func() string {
+		return testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_check" "a" {
+  slug   = "tf-acc-dep-a-%[1]s"
+  type   = "http"
+  config = jsonencode({ url = "https://acme.com/a-%[1]s" })
+}
+
+resource "solidping_check" "b" {
+  slug   = "tf-acc-dep-b-%[1]s"
+  type   = "http"
+  config = jsonencode({ url = "https://acme.com/b-%[1]s" })
+}
+
+# Parent for the out-of-band edge injection: the server cannot re-create an edge
+# pair that was deleted (known 500 issue), so d must never have had a managed edge.
+resource "solidping_check" "d" {
+  slug   = "tf-acc-dep-d-%[1]s"
+  type   = "http"
+  config = jsonencode({ url = "https://acme.com/d-%[1]s" })
+}
+`, suffix)
+	}
+
+	config := parents() + fmt.Sprintf(`
+resource "solidping_check" "c" {
+  slug   = "tf-acc-dep-c-%[1]s"
+  type   = "http"
+  config = jsonencode({ url = "https://acme.com/c-%[1]s" })
+
+  dependencies = [
+    { parent_slug = "tf-acc-dep-a-%[1]s", kind = "hard", description = "backend" },
+    { parent_slug = "tf-acc-dep-b-%[1]s", kind = "soft" },
+  ]
+}
+`, suffix)
+
+	// configWithReferenceSlugs keys two dependencies by attribute references
+	// instead of literals: parent_slug is UNKNOWN during tofu validate, which
+	// regressed the duplicate validator into false positives (see its unknown
+	// skip), so this step pins reference-slug configs.
+	configWithReferenceSlugs := parents() + fmt.Sprintf(`
+resource "solidping_check" "c" {
+  slug   = "tf-acc-dep-c-%[1]s"
+  type   = "http"
+  config = jsonencode({ url = "https://acme.com/c-%[1]s" })
+
+  dependencies = [
+    { parent_slug = solidping_check.a.slug, kind = "hard" },
+    { parent_slug = solidping_check.b.slug, kind = "soft" },
+  ]
+}
+`, suffix)
+
+	// childDependencies lists the child's outgoing edges from the server.
+	childDependencies := func(s *terraform.State) ([]client.Dependency, error) {
+		rs, ok := s.RootModule().Resources[name]
+		if !ok {
+			return nil, fmt.Errorf("resource %s not in state", name)
+		}
+
+		deps, _, err := testAccClient().ListCheckDependencies(context.Background(), rs.Primary.ID)
+
+		return deps, err
+	}
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy: checkDestroyed("solidping_check", func(ctx context.Context, api *client.Client, rs *terraform.ResourceState) error {
+			_, err := api.GetCheck(ctx, rs.Primary.ID)
+
+			return err
+		}),
+		Steps: []resource.TestStep{
+			// 1. Create with two dependencies.
+			{
+				Config: config,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "dependencies.#", "2"),
+					resource.TestCheckTypeSetElemNestedAttrs(name, "dependencies.*", map[string]string{
+						"parent_slug": slugA,
+						"kind":        "hard",
+						"description": "backend",
+					}),
+					resource.TestCheckTypeSetElemNestedAttrs(name, "dependencies.*", map[string]string{
+						"parent_slug": slugB,
+						"kind":        "soft",
+					}),
+					func(s *terraform.State) error {
+						deps, err := childDependencies(s)
+						if err != nil {
+							return err
+						}
+						if len(deps) != 2 {
+							return fmt.Errorf("expected 2 dependencies on the server, got %d", len(deps))
+						}
+						kinds := map[string]string{}
+						for _, d := range deps {
+							kinds[d.ParentCheck.Slug] = d.Kind
+						}
+						if kinds[slugA] != "hard" || kinds[slugB] != "soft" {
+							return fmt.Errorf("unexpected server kinds: %v", kinds)
+						}
+
+						return nil
+					},
+				),
+			},
+			// 2. Same two edges, keyed by attribute references instead of literals:
+			// parent_slug is UNKNOWN during tofu validate, which regressed the
+			// duplicate validator into false positives (fixed by its unknown skip).
+			{
+				Config: configWithReferenceSlugs,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "dependencies.#", "2"),
+					resource.TestCheckTypeSetElemNestedAttrs(name, "dependencies.*", map[string]string{
+						"parent_slug": slugA,
+						"kind":        "hard",
+					}),
+					resource.TestCheckTypeSetElemNestedAttrs(name, "dependencies.*", map[string]string{
+						"parent_slug": slugB,
+						"kind":        "soft",
+					}),
+				),
+			},
+			// 3. Import: `dependencies` is left null by design (edges become managed on
+			// the first apply that writes the block, which then adopts matching edges).
+			{
+				ResourceName:            name,
+				ImportState:             true,
+				ImportStateIdFunc:       importID(name),
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"dependencies"},
+			},
+			// 3. Re-apply the same config: the reconcile must adopt the existing edges
+			// (no 409) and produce no diff.
+			{
+				Config: config,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "dependencies.#", "2"),
+				),
+			},
+			// 4. Update: change kind + description, drop parent b.
+			{
+				Config: parents() + fmt.Sprintf(`
+resource "solidping_check" "c" {
+  slug   = "tf-acc-dep-c-%[1]s"
+  type   = "http"
+  config = jsonencode({ url = "https://acme.com/c-%[1]s" })
+
+  dependencies = [
+    { parent_slug = "tf-acc-dep-a-%[1]s", kind = "soft", description = "backend v2" },
+  ]
+}
+`, suffix),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "dependencies.#", "1"),
+					resource.TestCheckTypeSetElemNestedAttrs(name, "dependencies.*", map[string]string{
+						"parent_slug": slugA,
+						"kind":        "soft",
+						"description": "backend v2",
+					}),
+					func(s *terraform.State) error {
+						deps, err := childDependencies(s)
+						if err != nil {
+							return err
+						}
+						if len(deps) != 1 {
+							return fmt.Errorf("expected 1 dependency on the server, got %d", len(deps))
+						}
+						if deps[0].ParentCheck.Slug != slugA || deps[0].Kind != "soft" || deps[0].Description != "backend v2" {
+							return fmt.Errorf("unexpected edge %+v", deps[0])
+						}
+
+						return nil
+					},
+				),
+			},
+			// 5. Removing `description` must CLEAR it on the server (empty plan: the
+			// next apply reports no diff).
+			{
+				Config: parents() + fmt.Sprintf(`
+resource "solidping_check" "c" {
+  slug   = "tf-acc-dep-c-%[1]s"
+  type   = "http"
+  config = jsonencode({ url = "https://acme.com/c-%[1]s" })
+
+  dependencies = [
+    { parent_slug = "tf-acc-dep-a-%[1]s", kind = "soft" },
+  ]
+}
+`, suffix),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "dependencies.#", "1"),
+					func(s *terraform.State) error {
+						deps, err := childDependencies(s)
+						if err != nil {
+							return err
+						}
+						if len(deps) != 1 {
+							return fmt.Errorf("expected 1 dependency on the server, got %d", len(deps))
+						}
+						if deps[0].Description != "" {
+							return fmt.Errorf("expected the server description to be cleared, got %q", deps[0].Description)
+						}
+
+						return nil
+					},
+				),
+			},
+			// 6. Empty set clears every edge.
+			{
+				Config: parents() + fmt.Sprintf(`
+resource "solidping_check" "c" {
+  slug   = "tf-acc-dep-c-%[1]s"
+  type   = "http"
+  config = jsonencode({ url = "https://acme.com/c-%[1]s" })
+
+  dependencies = []
+}
+`, suffix),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "dependencies.#", "0"),
+					func(s *terraform.State) error {
+						deps, err := childDependencies(s)
+						if err != nil {
+							return err
+						}
+						if len(deps) != 0 {
+							return fmt.Errorf("expected 0 dependencies on the server, got %d", len(deps))
+						}
+
+						return nil
+					},
+				),
+			},
+			// 7. Unmanage: omit the block (transitions [] -> null), then inject an
+			// out-of-band edge WITH a description behind Terraform's back.
+			{
+				Config: parents() + fmt.Sprintf(`
+resource "solidping_check" "c" {
+  slug   = "tf-acc-dep-c-%[1]s"
+  type   = "http"
+  config = jsonencode({ url = "https://acme.com/c-%[1]s" })
+}
+`, suffix),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(name, "dependencies.#"),
+					func(s *terraform.State) error {
+						rs, ok := s.RootModule().Resources[name]
+						if !ok {
+							return fmt.Errorf("resource %s not in state", name)
+						}
+
+						_, err := testAccClient().CreateCheckDependency(context.Background(), rs.Primary.ID, client.Payload{
+							"parentCheckUid": slugD,
+							"kind":           "soft",
+							"description":    "out-of-band note",
+						})
+
+						return err
+					},
+				),
+			},
+			// 8. Adopt the out-of-band edge while omitting the description: the apply
+			// must converge (no inconsistent-result error) and CLEAR the server note.
+			{
+				Config: parents() + fmt.Sprintf(`
+resource "solidping_check" "c" {
+  slug   = "tf-acc-dep-c-%[1]s"
+  type   = "http"
+  config = jsonencode({ url = "https://acme.com/c-%[1]s" })
+
+  dependencies = [
+    { parent_slug = "tf-acc-dep-d-%[1]s", kind = "soft" },
+  ]
+}
+`, suffix),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "dependencies.#", "1"),
+					resource.TestCheckTypeSetElemNestedAttrs(name, "dependencies.*", map[string]string{
+						"parent_slug": slugD,
+						"kind":        "soft",
+					}),
+					func(s *terraform.State) error {
+						deps, err := childDependencies(s)
+						if err != nil {
+							return err
+						}
+						if len(deps) != 1 || deps[0].ParentCheck.Slug != slugD {
+							return fmt.Errorf("expected the adopted edge to d, got %+v", deps)
+						}
+						if deps[0].Description != "" {
+							return fmt.Errorf("expected the out-of-band description to be cleared, got %q", deps[0].Description)
+						}
+
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+func TestAccCheckResource_dependencies_parentMissing(t *testing.T) {
+	suffix := acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		// The check itself IS created before the dependency add fails: clean it up.
+		CheckDestroy: checkDestroyed("solidping_check", func(ctx context.Context, api *client.Client, rs *terraform.ResourceState) error {
+			_, err := api.GetCheck(ctx, rs.Primary.ID)
+
+			return err
+		}),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_check" "c" {
+  slug   = "tf-acc-dep-orphan-%[1]s"
+  type   = "http"
+  config = jsonencode({ url = "https://acme.com/orphan-%[1]s" })
+
+  dependencies = [
+    { parent_slug = "does-not-exist-%[1]s", kind = "hard" },
+  ]
+}
+`, suffix),
+				ExpectError: regexp.MustCompile(`(?s)parent check.*was not found or belongs to a different organization|DEPENDENCY_CROSS_ORG`),
+			},
+		},
+	})
+}
