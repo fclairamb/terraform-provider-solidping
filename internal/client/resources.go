@@ -371,3 +371,42 @@ func (c *Client) SetMaintenanceWindowChecks(ctx context.Context, uid string, che
 
 	return c.do(ctx, http.MethodPut, c.orgPath("maintenance-windows", uid, "checks"), body, nil)
 }
+
+// CheckGroup groups checks.
+type CheckGroup struct {
+	UID                 string           `json:"uid"`
+	Name                string           `json:"name"`
+	Slug                string           `json:"slug"`
+	Description         *string          `json:"description"`
+	SortOrder           int64            `json:"sortOrder"`
+	CheckCount          int64            `json:"checkCount"`
+	Status              string           `json:"status"`
+	MemberStatusCounts  map[string]int64 `json:"memberStatusCounts"`
+	EscalationPolicyUID *string          `json:"escalationPolicyUid"`
+}
+
+// CreateCheckGroup creates a check group.
+func (c *Client) CreateCheckGroup(ctx context.Context, body Payload) (*CheckGroup, error) {
+	var out CheckGroup
+
+	return &out, c.do(ctx, http.MethodPost, c.orgPath("check-groups"), body, &out)
+}
+
+// GetCheckGroup reads a check group by uid or slug.
+func (c *Client) GetCheckGroup(ctx context.Context, uidOrSlug string) (*CheckGroup, error) {
+	var out CheckGroup
+
+	return &out, c.do(ctx, http.MethodGet, c.orgPath("check-groups", uidOrSlug), nil, &out)
+}
+
+// UpdateCheckGroup patches a check group.
+func (c *Client) UpdateCheckGroup(ctx context.Context, uid string, body Payload) (*CheckGroup, error) {
+	var out CheckGroup
+
+	return &out, c.do(ctx, http.MethodPatch, c.orgPath("check-groups", uid), body, &out)
+}
+
+// DeleteCheckGroup deletes a check group.
+func (c *Client) DeleteCheckGroup(ctx context.Context, uid string) error {
+	return c.do(ctx, http.MethodDelete, c.orgPath("check-groups", uid), nil, nil)
+}
