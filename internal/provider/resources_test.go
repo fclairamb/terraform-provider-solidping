@@ -204,6 +204,202 @@ resource "solidping_check" "test" {
 	})
 }
 
+func TestAccCheckGroupResource(t *testing.T) {
+	suffix := acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	name := "solidping_check_group.test"
+	var createdUID string
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy: checkDestroyed("solidping_check_group", func(ctx context.Context, api *client.Client, rs *terraform.ResourceState) error {
+			_, err := api.GetCheckGroup(ctx, rs.Primary.ID)
+
+			return err
+		}),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_check_group" "test" {
+  name        = "TF acc %[1]s"
+  slug        = "tf-acc-%[1]s"
+  description = "Created by the acceptance tests"
+  sort_order  = 5
+}
+
+data "solidping_check_group" "by_slug" {
+  slug = solidping_check_group.test.slug
+}
+
+data "solidping_check_group" "by_uid" {
+  uid = solidping_check_group.test.id
+}
+`, suffix),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestMatchResourceAttr(name, "id", regexp.MustCompile(`^[0-9a-f-]{36}$`)),
+					resource.TestCheckResourceAttr(name, "name", "TF acc "+suffix),
+					resource.TestCheckResourceAttr(name, "slug", "tf-acc-"+suffix),
+					resource.TestCheckResourceAttr(name, "sort_order", "5"),
+					resource.TestCheckResourceAttr(name, "description", "Created by the acceptance tests"),
+					resource.TestCheckResourceAttrPair("data.solidping_check_group.by_slug", "id", name, "id"),
+					resource.TestCheckResourceAttrPair("data.solidping_check_group.by_uid", "slug", name, "slug"),
+					resource.TestCheckResourceAttr("data.solidping_check_group.by_uid", "status", "created"),
+					resource.TestCheckResourceAttr("data.solidping_check_group.by_uid", "check_count", "0"),
+					resource.TestCheckNoResourceAttr("data.solidping_check_group.by_uid", "member_status_counts"),
+					func(s *terraform.State) error {
+						createdUID = s.RootModule().Resources[name].Primary.ID
+
+						return nil
+					},
+				),
+			},
+			{
+				ResourceName:      name,
+				ImportState:       true,
+				ImportStateIdFunc: importID(name),
+				ImportStateVerify: true,
+			},
+			{
+				// Rename in place: no description clears it on the server, while the
+				// omitted sort_order stays at 5 (Optional+Computed+UseStateForUnknown),
+				// so the group keeps its UID. escalation_policy_uid set/clear is not
+				// covered here because no solidping_escalation_policy resource exists
+				// to mint a real policy UID.
+				Config: testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_check_group" "test" {
+  name = "TF acc %[1]s renamed"
+  slug = "tf-acc-%[1]s"
+}
+`, suffix),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "name", "TF acc "+suffix+" renamed"),
+					resource.TestCheckResourceAttr(name, "sort_order", "5"),
+					func(_ *terraform.State) error {
+						group, err := testAccClient().GetCheckGroup(context.Background(), createdUID)
+						if err != nil {
+							return err
+						}
+
+						if group.Description != nil && *group.Description != "" {
+							return fmt.Errorf("description not cleared on the server")
+						}
+
+						if group.SortOrder != 5 {
+							return fmt.Errorf("sort_order changed on the server")
+						}
+
+						return nil
+					},
+				),
+			},
+			{
+				// Rename again, and change the sort order: the API cannot patch it, so
+				// the group is replaced (deleted and re-created with a new UID).
+				Config: testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_check_group" "test" {
+  name       = "TF acc %[1]s renamed"
+  slug       = "tf-acc-%[1]s"
+  sort_order = 2
+}
+`, suffix),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "name", "TF acc "+suffix+" renamed"),
+					resource.TestCheckResourceAttr(name, "sort_order", "2"),
+					resource.TestCheckNoResourceAttr(name, "description"),
+					func(s *terraform.State) error {
+						if s.RootModule().Resources[name].Primary.ID == createdUID {
+							return fmt.Errorf("sort_order change did not replace the group (UID unchanged)")
+						}
+
+						group, err := testAccClient().GetCheckGroup(context.Background(), s.RootModule().Resources[name].Primary.ID)
+						if err != nil {
+							return err
+						}
+
+						if (group.Description != nil && *group.Description != "") || group.EscalationPolicyUID != nil || group.SortOrder != 2 {
+							return fmt.Errorf("fields not updated/cleared on the server: %+v", group)
+						}
+
+						return nil
+					},
+				),
+			},
+			{
+				// Minimal group: the server derives the slug and the sort order.
+				Config: testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_check_group" "minimal" {
+  name = "TF acc %[1]s minimal"
+}
+
+data "solidping_check_group" "by_slug" {
+  slug = solidping_check_group.minimal.slug
+}
+`, suffix),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrSet("solidping_check_group.minimal", "slug"),
+					resource.TestCheckResourceAttr("solidping_check_group.minimal", "sort_order", "0"),
+					resource.TestCheckResourceAttrPair("data.solidping_check_group.by_slug", "id", "solidping_check_group.minimal", "id"),
+				),
+			},
+		},
+	})
+}
+
+// Deleting a populated group succeeds and leaves member checks pointing at
+// the deleted UID (server behavior pinned by this test; probed on 0.60.0 and 0.61.0).
+// The group is deleted through the raw API: removing it via Terraform would
+// instead update the member check, whose payload clears the reference.
+func TestAccCheckGroupResource_danglingMemberCheck(t *testing.T) {
+	suffix := acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	group := "solidping_check_group.test"
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_check_group" "test" {
+  name = "TF acc %[1]s"
+  slug = "tf-acc-%[1]s"
+}
+
+resource "solidping_check" "member" {
+  name            = "TF acc %[1]s member"
+  type            = "http"
+  period          = "00:05:00"
+  check_group_uid = solidping_check_group.test.id
+
+  config = jsonencode({ url = "https://acme.com/%[1]s" })
+}
+`, suffix),
+				// The group is deleted out-of-band, so the refresh plan is not empty.
+				ExpectNonEmptyPlan: true,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					func(s *terraform.State) error {
+						groupUID := s.RootModule().Resources[group].Primary.ID
+
+						if err := testAccClient().DeleteCheckGroup(context.Background(), groupUID); err != nil {
+							return err
+						}
+
+						check, err := testAccClient().GetCheck(context.Background(), s.RootModule().Resources["solidping_check.member"].Primary.ID)
+						if err != nil {
+							return err
+						}
+
+						if check.CheckGroupUID == nil || *check.CheckGroupUID != groupUID {
+							return fmt.Errorf("member check's group reference was detached, expected dangling UID")
+						}
+
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
 func TestAccChannelResource(t *testing.T) {
 	suffix := acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
 	name := "solidping_channel.test"

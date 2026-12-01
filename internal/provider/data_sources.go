@@ -19,6 +19,7 @@ var (
 	_ datasource.DataSourceWithConfigure = (*checkDataSource)(nil)
 	_ datasource.DataSourceWithConfigure = (*channelDataSource)(nil)
 	_ datasource.DataSourceWithConfigure = (*statusPageDataSource)(nil)
+	_ datasource.DataSourceWithConfigure = (*checkGroupDataSource)(nil)
 )
 
 // lookupAttribute is one of the two attributes a data source is looked up by.
@@ -266,6 +267,181 @@ func (d *channelDataSource) Read(ctx context.Context, req datasource.ReadRequest
 		Enabled:   types.BoolValue(channel.Enabled),
 		IsDefault: types.BoolValue(channel.IsDefault),
 		Settings:  encodeJSONObject(settings, &resp.Diagnostics),
+	}
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+// --- solidping_check_group ---
+
+type checkGroupDataSource struct {
+	api *client.Client
+}
+
+type checkGroupDataModel struct {
+	ID                  types.String `tfsdk:"id"`
+	UID                 types.String `tfsdk:"uid"`
+	Slug                types.String `tfsdk:"slug"`
+	Name                types.String `tfsdk:"name"`
+	Description         types.String `tfsdk:"description"`
+	SortOrder           types.Int64  `tfsdk:"sort_order"`
+	CheckCount          types.Int64  `tfsdk:"check_count"`
+	Status              types.String `tfsdk:"status"`
+	MemberStatusCounts  types.Map    `tfsdk:"member_status_counts"`
+	EscalationPolicyUID types.String `tfsdk:"escalation_policy_uid"`
+}
+
+func newCheckGroupDataSource() datasource.DataSource { return &checkGroupDataSource{} }
+
+func (d *checkGroupDataSource) Metadata(
+	_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse,
+) {
+	resp.TypeName = req.ProviderTypeName + "_check_group"
+}
+
+func (d *checkGroupDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		MarkdownDescription: "Look up an existing check group by `uid` or by `slug`.",
+		Attributes: map[string]schema.Attribute{
+			"id":          computedString("UID of the check group."),
+			"uid":         lookupAttribute("UID of the check group. Exactly one of `uid` and `slug` must be set.", "slug"),
+			"slug":        lookupAttribute("Slug of the check group. Exactly one of `uid` and `slug` must be set.", "uid"),
+			"name":        computedString("Display name."),
+			"description": computedString("Text describing the group's purpose."),
+			"sort_order": schema.Int64Attribute{
+				Computed:            true,
+				MarkdownDescription: "Position of the group in the UI.",
+			},
+			"check_count": schema.Int64Attribute{
+				Computed:            true,
+				MarkdownDescription: "Number of checks in the group.",
+			},
+			"status": computedString("Rollup of the member checks: `up`, `down`, `degraded`, `warning`, " +
+				"`validating`, `stale` or `created` (no members)."),
+			"member_status_counts": schema.MapAttribute{
+				ElementType:         types.NumberType,
+				Computed:            true,
+				MarkdownDescription: "Count of enabled member checks per status.",
+			},
+			"escalation_policy_uid": computedString("UID of the escalation policy assigned to the group, empty when none."),
+		},
+	}
+}
+
+func (d *checkGroupDataSource) Configure(
+	_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse,
+) {
+	d.api = configureClient(req.ProviderData, &resp.Diagnostics)
+}
+
+func (d *checkGroupDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	var data checkGroupDataModel
+
+	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
+
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	key := data.UID.ValueString()
+	if key == "" {
+		key = data.Slug.ValueString()
+	}
+
+	group, err := d.api.GetCheckGroup(ctx, key)
+	if err != nil {
+		addAPIE
+		type CheckGroup struct {
+			UID                 string           `json:"uid"`
+			Name                string           `json:"name"`
+			Slug                string           `json:"slug"`
+			Description         string           `json:"description"`
+			SortOrder           int64            `json:"sortOrder"`
+			CheckCount          int64            `json:"checkCount"`
+			Status              string           `json:"status"`
+			MemberStatusCounts  map[string]int64 `json:"memberStatusCounts"`
+			EscalationPolicyUID *string          `json:"escalationPolicyUid"`
+		}
+		
+		// CreateCheckGroup creates a check group.
+		func (c *Client) CreateCheckGroup(ctx context.Context, body Payload) (*CheckGroup, error) {
+			var out CheckGroup
+		
+			return &out, c.do(ctx, http.MethodPost, c.orgPath("check-groups"), body, &out)
+		}
+		
+		// GetCheckGroup reads a check group by uid or slug.
+		func (c *Client) GetCheckGroup(ctx context.Context, uidOrSlug string) (*CheckGroup, error) {
+			var out CheckGroup
+		
+			return &out, c.do(ctx, http.MethodGet, c.orgPath("check-groups", uidOrSlug), nil, &out)
+		}
+		
+		// UpdateCheckGroup patches a check group.
+		func (c *Client) UpdateCheckGroup(ctx context.Context, uid string, body Payload) (*CheckGroup, error) {
+			var out CheckGroup
+		
+			return &out, c.do(ctx, http.MethodPatch, c.orgPath("check-groups", uid), body, &out)
+		}
+		
+		// DeleteCheckGroup deletes a check group.
+		func (c *Client) DeleteCheckGroup(ctx context.Context, uid string) error {
+			return c.do(ctx, http.MethodDelete, c.orgPath("check-groups", uid), nil, nil)
+		}
+		
+		// ListMaintenanceWindowChecks lists the checks and check groups of a window.
+		func (c *Client) ListMaintenanceWindowChecks(ctx context.Context, uid string) ([]MaintenanceWindowCheck, error) {
+			var out listEnvelope[MaintenanceWindowCheck]
+		package provider
+		
+		import (
+			"context"
+		
+			"github.com/hashicorp/terraform-plugin-framework/diag"
+			"github.com/hashicorp/terraform-plugin-framework/resource"
+			"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+			"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+			"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+			"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+			"github.com/hashicorp/terraform-plugin-framework/types"
+		
+			"github.com/fclairamb/terraform-provider-solidping/internal/client"
+		)
+		
+		var (
+			_ resource.Resource                = (*checkGroupResource)(nil)
+			_ resource.ResourceWithConfigure   = (*checkGroupResource)(nil)
+			_ resource.ResourceWithImportState = (*checkGroupResource)(nil)
+		)
+		
+		type checkGroupResource struct {rror(&resp.Diagnostics, "read the check group `"+key+"`", err)
+
+		return
+	}
+
+	counts := group.MemberStatusCounts
+	if counts == nil {
+		counts = map[string]int64{}
+	}
+
+	countsValue, diags := types.MapValueFrom(ctx, types.NumberType, counts)
+	resp.Diagnostics.Append(diags...)
+
+	if len(counts) == 0 && (data.MemberStatusCounts.IsNull() || data.MemberStatusCounts.IsUnknown()) {
+		countsValue = types.MapNull(types.NumberType)
+	}
+
+	data = checkGroupDataModel{
+		ID:                  types.StringValue(group.UID),
+		UID:                 types.StringValue(group.UID),
+		Slug:                types.StringValue(group.Slug),
+		Name:                types.StringValue(group.Name),
+		Description:         types.StringValue(group.Description),
+		SortOrder:           types.Int64Value(group.SortOrder),
+		CheckCount:          types.Int64Value(group.CheckCount),
+		Status:              types.StringValue(group.Status),
+		MemberStatusCounts:  countsValue,
+		EscalationPolicyUID: types.StringValue(deref(group.EscalationPolicyUID)),
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
