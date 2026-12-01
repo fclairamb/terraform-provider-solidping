@@ -47,8 +47,8 @@ func (p *solidpingProvider) Metadata(_ context.Context, _ provider.MetadataReque
 
 func (p *solidpingProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manage [SolidPing](https://www.solidping.io) monitoring as code: checks, " +
-			"notification channels, status pages and maintenance windows.\n\n" +
+		MarkdownDescription: "Manage [SolidPing](https://www.solidping.io) monitoring as code: check groups, " +
+			"checks, notification channels, status pages and maintenance windows.\n\n" +
 			"The provider talks to one organization of one SolidPing server, with an organization-scoped " +
 			"personal access token (dashboard: **Account → Tokens**, or `POST /api/v1/orgs/{org}/tokens`).",
 		Attributes: map[string]schema.Attribute{
@@ -128,6 +128,7 @@ func (p *solidpingProvider) Configure(
 func (p *solidpingProvider) Resources(_ context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		newCheckResource,
+		newCheckGroupResource,
 		newChannelResource,
 		newStatusPageResource,
 		newStatusPageSectionResource,
@@ -138,6 +139,7 @@ func (p *solidpingProvider) Resources(_ context.Context) []func() resource.Resou
 func (p *solidpingProvider) DataSources(_ context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		newCheckDataSource,
+		newCheckGroupDataSource,
 		newChannelDataSource,
 		newStatusPageDataSource,
 	}
