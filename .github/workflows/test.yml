@@ -42,7 +42,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_wrapper: false
       - run: go generate ./...
@@ -84,12 +84,12 @@ jobs:
           go-version-file: go.mod
           cache: true
       - if: matrix.cli.name == 'terraform'
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: ${{ matrix.cli.version }}
           terraform_wrapper: false
       - if: matrix.cli.name == 'opentofu'
-        uses: opentofu/setup-opentofu@v1
+        uses: opentofu/setup-opentofu@v2
         with:
           tofu_version: ${{ matrix.cli.version }}
           tofu_wrapper: false

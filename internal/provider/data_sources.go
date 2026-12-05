@@ -19,6 +19,7 @@ var (
 	_ datasource.DataSourceWithConfigure = (*checkDataSource)(nil)
 	_ datasource.DataSourceWithConfigure = (*channelDataSource)(nil)
 	_ datasource.DataSourceWithConfigure = (*statusPageDataSource)(nil)
+	_ datasource.DataSourceWithConfigure = (*checkGroupDataSource)(nil)
 )
 
 // lookupAttribute is one of the two attributes a data source is looked up by.
@@ -266,6 +267,117 @@ func (d *channelDataSource) Read(ctx context.Context, req datasource.ReadRequest
 		Enabled:   types.BoolValue(channel.Enabled),
 		IsDefault: types.BoolValue(channel.IsDefault),
 		Settings:  encodeJSONObject(settings, &resp.Diagnostics),
+	}
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+// --- solidping_check_group ---
+
+type checkGroupDataSource struct {
+	api *client.Client
+}
+
+type checkGroupDataModel struct {
+	ID                  types.String `tfsdk:"id"`
+	UID                 types.String `tfsdk:"uid"`
+	Slug                types.String `tfsdk:"slug"`
+	Name                types.String `tfsdk:"name"`
+	Description         types.String `tfsdk:"description"`
+	SortOrder           types.Int64  `tfsdk:"sort_order"`
+	CheckCount          types.Int64  `tfsdk:"check_count"`
+	Status              types.String `tfsdk:"status"`
+	MemberStatusCounts  types.Map    `tfsdk:"member_status_counts"`
+	EscalationPolicyUID types.String `tfsdk:"escalation_policy_uid"`
+}
+
+func newCheckGroupDataSource() datasource.DataSource { return &checkGroupDataSource{} }
+
+func (d *checkGroupDataSource) Metadata(
+	_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse,
+) {
+	resp.TypeName = req.ProviderTypeName + "_check_group"
+}
+
+func (d *checkGroupDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		MarkdownDescription: "Look up an existing check group by `uid` or by `slug`.",
+		Attributes: map[string]schema.Attribute{
+			"id":          computedString("UID of the check group."),
+			"uid":         lookupAttribute("UID of the check group. Exactly one of `uid` and `slug` must be set.", "slug"),
+			"slug":        lookupAttribute("Slug of the check group. Exactly one of `uid` and `slug` must be set.", "uid"),
+			"name":        computedString("Display name."),
+			"description": computedString("Text describing the group's purpose."),
+			"sort_order": schema.Int64Attribute{
+				Computed:            true,
+				MarkdownDescription: "Position of the group in the UI.",
+			},
+			"check_count": schema.Int64Attribute{
+				Computed:            true,
+				MarkdownDescription: "Number of checks in the group.",
+			},
+			"status": computedString("Rollup of the member checks: `up`, `down`, `degraded`, `warning`, " +
+				"`validating`, `stale` or `created` (no members)."),
+			"member_status_counts": schema.MapAttribute{
+				ElementType:         types.NumberType,
+				Computed:            true,
+				MarkdownDescription: "Count of enabled member checks per status.",
+			},
+			"escalation_policy_uid": computedString("UID of the escalation policy assigned to the group, empty when none."),
+		},
+	}
+}
+
+func (d *checkGroupDataSource) Configure(
+	_ context.Context, req datasource.ConfigureRequest, resp *datasource.ConfigureResponse,
+) {
+	d.api = configureClient(req.ProviderData, &resp.Diagnostics)
+}
+
+func (d *checkGroupDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	var data checkGroupDataModel
+
+	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
+
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	key := data.UID.ValueString()
+	if key == "" {
+		key = data.Slug.ValueString()
+	}
+
+	group, err := d.api.GetCheckGroup(ctx, key)
+	if err != nil {
+		addAPIError(&resp.Diagnostics, "read the check group `"+key+"`", err)
+
+		return
+	}
+
+	counts := group.MemberStatusCounts
+	if counts == nil {
+		counts = map[string]int64{}
+	}
+
+	countsValue, diags := types.MapValueFrom(ctx, types.NumberType, counts)
+	resp.Diagnostics.Append(diags...)
+
+	if len(counts) == 0 {
+		countsValue = types.MapNull(types.NumberType)
+	}
+
+	data = checkGroupDataModel{
+		ID:                  types.StringValue(group.UID),
+		UID:                 types.StringValue(group.UID),
+		Slug:                types.StringValue(group.Slug),
+		Name:                types.StringValue(group.Name),
+		Description:         types.StringValue(deref(group.Description)),
+		SortOrder:           types.Int64Value(group.SortOrder),
+		CheckCount:          types.Int64Value(group.CheckCount),
+		Status:              types.StringValue(group.Status),
+		MemberStatusCounts:  countsValue,
+		EscalationPolicyUID: types.StringValue(deref(group.EscalationPolicyUID)),
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
