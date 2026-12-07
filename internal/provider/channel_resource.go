@@ -60,8 +60,11 @@ func (r *channelResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			},
 			"type": schema.StringAttribute{
 				Required: true,
-				MarkdownDescription: "Channel type: `webhook`, `email`, `discord`, `googlechat`, `mattermost`, `ntfy`, " +
-					"`pagerduty`, `pushover`, ... Changing it replaces the channel.",
+				MarkdownDescription: "Channel type: `webhook`, `email`, `discord`, `telegram-bot`, `googlechat`, `mattermost`, " +
+					"`ntfy`, `pagerduty`, `pushover`, ... Changing it replaces the channel. " +
+					"`telegram-bot` is a chat driven by your own BotFather bot (`settings`: `chat_id`, optional " +
+					"`thread_id`/`format`/`silent`; `settings_sensitive`: `bot_token`) and requires SolidPing " +
+					"≥ 0.66.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 				Validators: []validator.String{
 					stringvalidator.NoneOf("slack"),
