@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/objectvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -154,7 +153,7 @@ func (r *statusPageSectionResource) Schema(_ context.Context, _ resource.SchemaR
 					},
 				},
 				Validators: []validator.List{
-					listvalidator.UniqueValues(),
+					uniqueKnownValues(),
 				},
 			},
 		},
