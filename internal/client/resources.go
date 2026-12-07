@@ -162,27 +162,42 @@ func (c *Client) DeleteChannel(ctx context.Context, uid string) error {
 	return c.do(ctx, http.MethodDelete, c.orgPath("channels", uid), nil, nil)
 }
 
+// StatusPageSettings holds the settings sections the provider manages. Other
+// server-stored keys (branding, theme, availability) are deliberately absent so
+// a write never round-trips them.
+type StatusPageSettings struct {
+	Subscriptions *SubscriptionsSettings `json:"subscriptions,omitempty"`
+}
+
+// SubscriptionsSettings is the page's visitor-subscription widget (email and
+// RSS/Atom). The widget is shown by default: a nil section and Hidden=false
+// both mean "shown"; only Hidden=true removes it.
+type SubscriptionsSettings struct {
+	Hidden bool `json:"hidden,omitempty"`
+}
+
 // StatusPage is the header of a status page (sections are separate).
 type StatusPage struct {
-	UID                     string  `json:"uid"`
-	Name                    string  `json:"name"`
-	Slug                    string  `json:"slug"`
-	Description             string  `json:"description"`
-	Visibility              string  `json:"visibility"`
-	HasPassword             bool    `json:"hasPassword"`
-	HideBranding            bool    `json:"hideBranding"`
-	IsDefault               bool    `json:"isDefault"`
-	Enabled                 bool    `json:"enabled"`
-	ShowAvailability        bool    `json:"showAvailability"`
-	ShowResponseTime        bool    `json:"showResponseTime"`
-	HistoryPeriod           string  `json:"historyPeriod"`
-	Language                string  `json:"language"`
-	AutoPublish             bool    `json:"autoPublish"`
-	AutoPublishDelaySeconds int64   `json:"autoPublishDelaySeconds"`
-	PublishDegraded         bool    `json:"publishDegraded"`
-	AutoResolve             string  `json:"autoResolve"`
-	CustomCSS               *string `json:"customCss"`
-	CustomDomain            *string `json:"customDomain"`
+	UID                     string             `json:"uid"`
+	Name                    string             `json:"name"`
+	Slug                    string             `json:"slug"`
+	Description             string             `json:"description"`
+	Visibility              string             `json:"visibility"`
+	HasPassword             bool               `json:"hasPassword"`
+	HideBranding            bool               `json:"hideBranding"`
+	IsDefault               bool               `json:"isDefault"`
+	Enabled                 bool               `json:"enabled"`
+	ShowAvailability        bool               `json:"showAvailability"`
+	ShowResponseTime        bool               `json:"showResponseTime"`
+	HistoryPeriod           string             `json:"historyPeriod"`
+	Language                string             `json:"language"`
+	AutoPublish             bool               `json:"autoPublish"`
+	AutoPublishDelaySeconds int64              `json:"autoPublishDelaySeconds"`
+	PublishDegraded         bool               `json:"publishDegraded"`
+	AutoResolve             string             `json:"autoResolve"`
+	CustomCSS               *string            `json:"customCss"`
+	CustomDomain            *string            `json:"customDomain"`
+	Settings                StatusPageSettings `json:"settings"`
 }
 
 // CreateStatusPage creates a status page.

@@ -548,6 +548,7 @@ data "solidping_status_page" "by_slug" {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(page, "enabled", "true"),
 					resource.TestCheckResourceAttr(page, "visibility", "password"),
+					resource.TestCheckResourceAttr(page, "show_subscriptions", "true"),
 					resource.TestCheckResourceAttr(page, "history_period", "90d"),
 					resource.TestCheckResourceAttr(section, "resources.#", "2"),
 					resource.TestCheckResourceAttr(section, "resources.0.public_name", "Public API"),
@@ -594,6 +595,7 @@ resource "solidping_status_page" "test" {
   visibility                 = "public"
   enabled                    = false
   show_response_time         = false
+  show_subscriptions         = false
   history_period             = "30d"
   auto_publish_delay_seconds = 120
   custom_css                 = ":root { --brand: #0055ff; }"
@@ -614,6 +616,7 @@ resource "solidping_status_page_section" "api" {
 					resource.TestCheckResourceAttr(page, "enabled", "false"),
 					resource.TestCheckResourceAttr(page, "visibility", "public"),
 					resource.TestCheckResourceAttr(page, "show_response_time", "false"),
+					resource.TestCheckResourceAttr(page, "show_subscriptions", "false"),
 					resource.TestCheckResourceAttr(page, "history_period", "30d"),
 					resource.TestCheckNoResourceAttr(page, "description"),
 					resource.TestCheckResourceAttr(section, "name", "API and jobs"),
@@ -625,8 +628,9 @@ resource "solidping_status_page_section" "api" {
 				// Switch the section to a selector, drop the stylesheet, add a second section.
 				Config: testAccProviderConfig + checks + fmt.Sprintf(`
 resource "solidping_status_page" "test" {
-  name = "TF acc %[1]s renamed"
-  slug = "tf-acc-%[1]s"
+  name               = "TF acc %[1]s renamed"
+  slug               = "tf-acc-%[1]s"
+  show_subscriptions = true
 }
 
 resource "solidping_status_page_section" "api" {
@@ -646,6 +650,7 @@ resource "solidping_status_page_section" "other" {
 `, suffix),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(page, "enabled", "true"),
+					resource.TestCheckResourceAttr(page, "show_subscriptions", "true"),
 					resource.TestCheckNoResourceAttr(page, "custom_css"),
 					resource.TestCheckResourceAttr(section, "selector.labels.tier", "tf-"+suffix),
 					resource.TestCheckNoResourceAttr(section, "resources.#"),

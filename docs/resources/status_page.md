@@ -61,6 +61,7 @@ variable "status_page_password" {
 - `publish_degraded` (Boolean) Also publish degraded incidents automatically. Defaults to `false`.
 - `show_availability` (Boolean) Show the availability bars. Defaults to `true`.
 - `show_response_time` (Boolean) Show the response-time charts. Defaults to `true`.
+- `show_subscriptions` (Boolean) Show the subscription widget (email and RSS/Atom) on the public page. Defaults to `true`.
 - `slug` (String) URL-friendly identifier, unique in the organization. Derived from `name` when omitted.
 - `visibility` (String) `public` (world-readable, the default), `private` (hidden) or `password` (unlocked with `password`).
 
