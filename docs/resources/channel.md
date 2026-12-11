@@ -58,7 +58,7 @@ variable "ntfy_token" {
 ### Required
 
 - `name` (String) Display name.
-- `type` (String) Channel type: `webhook`, `email`, `discord`, `googlechat`, `mattermost`, `ntfy`, `pagerduty`, `pushover`, ... Changing it replaces the channel.
+- `type` (String) Channel type: `webhook`, `email`, `discord`, `telegram-bot`, `googlechat`, `mattermost`, `ntfy`, `pagerduty`, `pushover`, ... Changing it replaces the channel. `telegram-bot` is a chat driven by your own BotFather bot (`settings`: `chat_id`, optional `thread_id`/`format`/`silent`; `settings_sensitive`: `bot_token`) and requires SolidPing ≥ 0.66.
 
 ### Optional
 
