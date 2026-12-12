@@ -39,6 +39,7 @@ type statusPageModel struct {
 	IsDefault               types.Bool   `tfsdk:"is_default"`
 	ShowAvailability        types.Bool   `tfsdk:"show_availability"`
 	ShowResponseTime        types.Bool   `tfsdk:"show_response_time"`
+	ShowSubscriptions       types.Bool   `tfsdk:"show_subscriptions"`
 	HistoryPeriod           types.String `tfsdk:"history_period"`
 	Language                types.String `tfsdk:"language"`
 	AutoPublish             types.Bool   `tfsdk:"auto_publish"`
@@ -118,6 +119,8 @@ func (r *statusPageResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"is_default":         serverDefaultBool("Whether this is the default status page of the organization."),
 			"show_availability":  serverDefaultBool("Show the availability bars. Defaults to `true`."),
 			"show_response_time": serverDefaultBool("Show the response-time charts. Defaults to `true`."),
+			"show_subscriptions": serverDefaultBool(
+				"Show the subscription widget (email and RSS/Atom) on the public page. Defaults to `true`."),
 			"history_period": schema.StringAttribute{
 				Optional:            true,
 				Computed:            true,
@@ -180,6 +183,7 @@ func (r *statusPageResource) payload(plan, state *statusPageModel) client.Payloa
 	putBool(body, "isDefault", plan.IsDefault)
 	putBool(body, "showAvailability", plan.ShowAvailability)
 	putBool(body, "showResponseTime", plan.ShowResponseTime)
+	putSubscriptionsSettings(body, plan.ShowSubscriptions)
 	putString(body, "historyPeriod", plan.HistoryPeriod)
 	putString(body, "language", plan.Language)
 	putBool(body, "autoPublish", plan.AutoPublish)
@@ -218,6 +222,20 @@ func (r *statusPageResource) payload(plan, state *statusPageModel) client.Payloa
 	return body
 }
 
+// putSubscriptionsSettings writes the page's visitor-subscription widget flag. The
+// server stores the toggle inverted (`settings.subscriptions.hidden`) and PATCHes
+// `settings` section by section, so writing only `subscriptions` leaves the other
+// sections (branding, theme, availability) untouched.
+func putSubscriptionsSettings(body client.Payload, showSubscriptions types.Bool) {
+	if showSubscriptions.IsNull() || showSubscriptions.IsUnknown() {
+		return
+	}
+
+	body["settings"] = client.Payload{
+		"subscriptions": client.Payload{"hidden": !showSubscriptions.ValueBool()},
+	}
+}
+
 func (m *statusPageModel) apply(page *client.StatusPage) {
 	m.ID = types.StringValue(page.UID)
 	m.Name = types.StringValue(page.Name)
@@ -228,6 +246,8 @@ func (m *statusPageModel) apply(page *client.StatusPage) {
 	m.IsDefault = types.BoolValue(page.IsDefault)
 	m.ShowAvailability = types.BoolValue(page.ShowAvailability)
 	m.ShowResponseTime = types.BoolValue(page.ShowResponseTime)
+	m.ShowSubscriptions = types.BoolValue(
+		page.Settings.Subscriptions == nil || !page.Settings.Subscriptions.Hidden)
 	m.HistoryPeriod = types.StringValue(page.HistoryPeriod)
 	m.Language = types.StringValue(page.Language)
 	m.AutoPublish = types.BoolValue(page.AutoPublish)
