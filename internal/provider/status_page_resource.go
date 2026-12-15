@@ -49,6 +49,7 @@ type statusPageModel struct {
 	HideBranding            types.Bool   `tfsdk:"hide_branding"`
 	CustomCSS               types.String `tfsdk:"custom_css"`
 	CustomDomain            types.String `tfsdk:"custom_domain"`
+	RefreshIntervalSeconds  types.Int64  `tfsdk:"refresh_interval_seconds"`
 }
 
 func newStatusPageResource() resource.Resource { return &statusPageResource{} }
@@ -164,6 +165,14 @@ func (r *statusPageResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				MarkdownDescription: "Hostname the page is served on, e.g. `status.acme.com`. " +
 					"The domain still has to be verified (DNS) in SolidPing.",
 			},
+			"refresh_interval_seconds": schema.Int64Attribute{
+				Optional: true,
+				Computed: true,
+				MarkdownDescription: "How often the public page refreshes itself, in seconds: `0` (off), `15`, " +
+					"`30` (the default), `60` or `300`. Requires SolidPing 0.69 or later.",
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+				Validators:    []validator.Int64{int64validator.OneOf(0, 15, 30, 60, 300)},
+			},
 		},
 	}
 }
@@ -174,8 +183,11 @@ func (r *statusPageResource) Configure(
 	r.api = configureClient(req.ProviderData, &resp.Diagnostics)
 }
 
-// payload builds the create (state == nil) or update body.
-func (r *statusPageResource) payload(plan, state *statusPageModel) client.Payload {
+// payload builds the create (state == nil) or update body. `config` is the raw
+// configuration: `refresh_interval_seconds` is only ever sent when the user
+// explicitly set it, so that omitted means "leave the server default" and the
+// field is not pushed to pre-0.69 servers that would ignore it.
+func (r *statusPageResource) payload(plan, state, config *statusPageModel) client.Payload {
 	body := client.Payload{"name": plan.Name.ValueString()}
 
 	putString(body, "slug", plan.Slug)
@@ -191,6 +203,11 @@ func (r *statusPageResource) payload(plan, state *statusPageModel) client.Payloa
 	putBool(body, "publishDegraded", plan.PublishDegraded)
 	putString(body, "autoResolve", plan.AutoResolve)
 	putBool(body, "hideBranding", plan.HideBranding)
+
+	// `0` ("off") is a valid value and must be sent explicitly.
+	if config != nil && !config.RefreshIntervalSeconds.IsNull() && !config.RefreshIntervalSeconds.IsUnknown() {
+		body["refreshIntervalSeconds"] = config.RefreshIntervalSeconds.ValueInt64()
+	}
 
 	if state == nil {
 		putString(body, "description", plan.Description)
@@ -257,6 +274,7 @@ func (m *statusPageModel) apply(page *client.StatusPage) {
 	m.HideBranding = types.BoolValue(page.HideBranding)
 	m.CustomCSS = optionalString(deref(page.CustomCSS), m.CustomCSS)
 	m.CustomDomain = optionalString(deref(page.CustomDomain), m.CustomDomain)
+	m.RefreshIntervalSeconds = types.Int64Value(page.RefreshIntervalSeconds)
 }
 
 func (r *statusPageResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -268,7 +286,7 @@ func (r *statusPageResource) Create(ctx context.Context, req resource.CreateRequ
 		return
 	}
 
-	page, err := r.api.CreateStatusPage(ctx, r.payload(&plan, nil))
+	page, err := r.api.CreateStatusPage(ctx, r.payload(&plan, nil, &plan))
 	if err != nil {
 		addAPIError(&resp.Diagnostics, "create the status page", err)
 
@@ -342,16 +360,17 @@ func (r *statusPageResource) Read(ctx context.Context, req resource.ReadRequest,
 }
 
 func (r *statusPageResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan, state statusPageModel
+	var plan, state, config statusPageModel
 
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	page, err := r.api.UpdateStatusPage(ctx, state.ID.ValueString(), r.payload(&plan, &state))
+	page, err := r.api.UpdateStatusPage(ctx, state.ID.ValueString(), r.payload(&plan, &state, &config))
 	if err != nil {
 		addAPIError(&resp.Diagnostics, "update the status page", err)
 

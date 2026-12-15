@@ -44,7 +44,7 @@ The token is an organization-scoped personal access token, created in the dashbo
 |---|---|
 | `solidping_check` | Any check type. Type-specific settings in `config` (JSON), secrets in `config_sensitive`. |
 | `solidping_channel` | Every channel type except Slack, which is created by installing the Slack app. |
-| `solidping_status_page` | The page itself. |
+| `solidping_status_page` | The page itself, including its public refresh interval. |
 | `solidping_status_page_section` | A section and its components: a hand-curated list, or a selector. |
 | `solidping_maintenance_window` | One-off or recurring, with its checks and check groups. |
 | `solidping_severity` | Severity of the incident lifecycle, with its notification channels and the default. |
