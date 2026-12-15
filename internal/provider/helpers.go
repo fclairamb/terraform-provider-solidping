@@ -234,6 +234,24 @@ func putInt(body client.Payload, key string, value types.Int64) {
 	}
 }
 
+// putStringSet adds key to the payload when the value is known: a known empty
+// set is written as an empty JSON list, which is how the API clears a set.
+// Unknown values (unset optional-computed attributes) are omitted.
+func putStringSet(body client.Payload, key string, value types.Set, diags *diag.Diagnostics) {
+	if value.IsNull() || value.IsUnknown() {
+		return
+	}
+
+	out := make([]string, 0, len(value.Elements()))
+
+	d := value.ElementsAs(context.Background(), &out, false)
+	if diags != nil {
+		diags.Append(d...)
+	}
+
+	body[key] = out
+}
+
 func addAPIError(diags *diag.Diagnostics, action string, err error) {
 	diags.AddError("SolidPing API error", fmt.Sprintf("Could not %s: %s", action, err.Error()))
 }

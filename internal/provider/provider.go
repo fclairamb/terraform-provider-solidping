@@ -133,6 +133,11 @@ func (p *solidpingProvider) Resources(_ context.Context) []func() resource.Resou
 		newStatusPageResource,
 		newStatusPageSectionResource,
 		newMaintenanceWindowResource,
+		newSeverityResource,
+		newTeamResource,
+		newEventFeedResource,
+		newOrgParameterResource,
+		newPrivateRegionResource,
 	}
 }
 
@@ -142,5 +147,7 @@ func (p *solidpingProvider) DataSources(_ context.Context) []func() datasource.D
 		newCheckGroupDataSource,
 		newChannelDataSource,
 		newStatusPageDataSource,
+		newSeverityDataSource,
+		newTeamDataSource,
 	}
 }

@@ -47,9 +47,14 @@ The token is an organization-scoped personal access token, created in the dashbo
 | `solidping_status_page` | The page itself. |
 | `solidping_status_page_section` | A section and its components: a hand-curated list, or a selector. |
 | `solidping_maintenance_window` | One-off or recurring, with its checks and check groups. |
+| `solidping_severity` | Severity of the incident lifecycle, with its notification channels and the default. |
+| `solidping_team` | Organization members and their view/edit access to check groups. |
+| `solidping_event_feed` | Atom feed of events; the secret and URL are shown once and live in the state. |
+| `solidping_org_parameter` | `${param:KEY}` values; secret values are write-only. |
+| `solidping_private_region` | Private location agents run checks from (`@slug`). |
 
-Data sources `solidping_check`, `solidping_channel` and `solidping_status_page` look up existing
-objects by UID, slug or name.
+Data sources `solidping_check`, `solidping_channel`, `solidping_status_page`, `solidping_severity` and
+`solidping_team` look up existing objects by UID, slug or name.
 
 Every resource is imported with `terraform import <address> <org>/<uid>` (a section with
 `<org>/<statusPageUid>/<sectionUid>`). Reference documentation: [`docs/`](docs/index.md).
