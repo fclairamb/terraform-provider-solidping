@@ -676,6 +676,106 @@ resource "solidping_status_page_section" "api" {
 	})
 }
 
+func TestAccStatusPageResource_refreshInterval(t *testing.T) {
+	suffix := acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	page := "solidping_status_page.test"
+
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() {
+			testAccPreCheck(t)
+
+			// `refreshIntervalSeconds` ships in v0.69.0.
+			if !serverAtLeast(0, 69) {
+				t.Skip("refresh_interval_seconds requires SolidPing 0.69 or later")
+			}
+		},
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy: checkDestroyed("solidping_status_page", func(ctx context.Context, api *client.Client, rs *terraform.ResourceState) error {
+			_, err := api.GetStatusPage(ctx, rs.Primary.ID)
+
+			return err
+		}),
+		Steps: []resource.TestStep{
+			{
+				// `0` ("off") must be sent explicitly and round-trip, not be treated as unset.
+				Config: testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_status_page" "test" {
+  name                     = "TF acc refresh %[1]s"
+  slug                     = "tf-acc-refresh-%[1]s"
+  refresh_interval_seconds = 0
+}
+`, suffix),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(page, "refresh_interval_seconds", "0"),
+					func(s *terraform.State) error {
+						p, err := testAccClient().GetStatusPage(context.Background(), s.RootModule().Resources[page].Primary.ID)
+						if err != nil {
+							return err
+						}
+
+						if p.RefreshIntervalSeconds != 0 {
+							return fmt.Errorf("server refresh interval: want 0, got %d", p.RefreshIntervalSeconds)
+						}
+
+						return nil
+					},
+				),
+			},
+			{
+				Config: testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_status_page" "test" {
+  name                     = "TF acc refresh %[1]s"
+  slug                     = "tf-acc-refresh-%[1]s"
+  refresh_interval_seconds = 300
+}
+`, suffix),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(page, "refresh_interval_seconds", "300"),
+					func(s *terraform.State) error {
+						p, err := testAccClient().GetStatusPage(context.Background(), s.RootModule().Resources[page].Primary.ID)
+						if err != nil {
+							return err
+						}
+
+						if p.RefreshIntervalSeconds != 300 {
+							return fmt.Errorf("server refresh interval: want 300, got %d", p.RefreshIntervalSeconds)
+						}
+
+						return nil
+					},
+				),
+			},
+			{
+				ResourceName:      page,
+				ImportState:       true,
+				ImportStateIdFunc: importID(page),
+				ImportStateVerify: true,
+			},
+			{
+				Config: testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_status_page" "test" {
+  name                     = "TF acc refresh %[1]s"
+  slug                     = "tf-acc-refresh-%[1]s"
+  refresh_interval_seconds = 45
+}
+`, suffix),
+				ExpectError: regexp.MustCompile("must be one of"),
+			},
+			{
+				// Valid final config: the destroy pass re-applies the last step.
+				Config: testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_status_page" "test" {
+  name                     = "TF acc refresh %[1]s"
+  slug                     = "tf-acc-refresh-%[1]s"
+  refresh_interval_seconds = 300
+}
+`, suffix),
+				Check: resource.TestCheckResourceAttr(page, "refresh_interval_seconds", "300"),
+			},
+		},
+	})
+}
+
 func TestAccMaintenanceWindowResource(t *testing.T) {
 	suffix := acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
 	name := "solidping_maintenance_window.test"
