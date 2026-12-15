@@ -47,6 +47,8 @@ The token is an organization-scoped personal access token, created in the dashbo
 | `solidping_status_page` | The page itself. |
 | `solidping_status_page_section` | A section and its components: a hand-curated list, or a selector. |
 | `solidping_maintenance_window` | One-off or recurring, with its checks and check groups. |
+| `solidping_slo` | Service level objective on a check or check group, with its built-in burn-rate alert policies. |
+| `solidping_report_schedule` | Recurring availability report emailed to a list of recipients. |
 
 Data sources `solidping_check`, `solidping_channel` and `solidping_status_page` look up existing
 objects by UID, slug or name.
