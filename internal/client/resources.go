@@ -197,6 +197,7 @@ type StatusPage struct {
 	AutoResolve             string             `json:"autoResolve"`
 	CustomCSS               *string            `json:"customCss"`
 	CustomDomain            *string            `json:"customDomain"`
+	RefreshIntervalSeconds  int64              `json:"refreshIntervalSeconds"`
 	Settings                StatusPageSettings `json:"settings"`
 }
 
