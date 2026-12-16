@@ -253,6 +253,10 @@ func putFloat64(body client.Payload, key string, value types.Float64) {
 // writes `[]`, which list-valued API fields read as "clear this list"; a null
 // or unknown set is omitted ("leave alone" / "not yet known").
 func putStringSet(ctx context.Context, body client.Payload, key string, value types.Set, diags *diag.Diagnostics) {
+// putStringSet adds key to the payload when the value is known: a known empty
+// set is written as an empty JSON list, which is how the API clears a set.
+// Unknown values (unset optional-computed attributes) are omitted.
+func putStringSet(body client.Payload, key string, value types.Set, diags *diag.Diagnostics) {
 	if value.IsNull() || value.IsUnknown() {
 		return
 	}
@@ -269,6 +273,14 @@ func putStringSet(ctx context.Context, body client.Payload, key string, value ty
 	}
 
 	body[key] = values
+	out := make([]string, 0, len(value.Elements()))
+
+	d := value.ElementsAs(context.Background(), &out, false)
+	if diags != nil {
+		diags.Append(d...)
+	}
+
+	body[key] = out
 }
 
 func addAPIError(diags *diag.Diagnostics, action string, err error) {
