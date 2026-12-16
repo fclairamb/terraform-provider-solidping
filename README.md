@@ -1,7 +1,7 @@
 # Terraform / OpenTofu provider for SolidPing
 
 Manage [SolidPing](https://www.solidping.io) monitoring as code: checks, notification channels,
-status pages and maintenance windows.
+status pages, maintenance windows, escalation policies and on-call schedules.
 
 ```hcl
 terraform {
@@ -58,6 +58,18 @@ Every resource is imported with `terraform import <address> <org>/<uid>` (a sect
 `<org>/<statusPageUid>/<sectionUid>`). Reference documentation: [`docs/`](docs/index.md).
 
 Escalation policies and on-call schedules are not covered yet.
+| `solidping_escalation_policy` | The ordered steps a firing check walks through (users, schedules, connections, all admins). |
+| `solidping_on_call_schedule` | A daily or weekly rotation over an ordered list of users. |
+| `solidping_on_call_schedule_override` | A one-off override: one user takes the page for a fixed window. |
+
+Data sources `solidping_check`, `solidping_channel`, `solidping_status_page`,
+`solidping_escalation_policy` and `solidping_on_call_schedule` look up existing objects (by UID, slug
+or name where the server has one — escalation policies and schedules have no slug, so they are
+looked up by uid).
+
+Every resource is imported with `terraform import <address> <org>/<uid>` (a status page section with
+`<org>/<statusPageUid>/<sectionUid>`, an on-call schedule override with `<org>/<scheduleUid>/<overrideUid>`).
+Reference documentation: [`docs/`](docs/index.md).
 
 ### How secrets are handled
 
