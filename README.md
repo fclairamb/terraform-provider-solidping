@@ -50,14 +50,6 @@ The token is an organization-scoped personal access token, created in the dashbo
 | `solidping_status_update` | A post on a status page (optionally scoped to a section, check or incident, with translations). Removing `section_uid`, `check_uid`, `incident_uid`, `link_url` or `translations` from the config clears them on the server. |
 | `solidping_slo` | Service level objective on a check or check group, with its built-in burn-rate alert policies. |
 | `solidping_report_schedule` | Recurring availability report emailed to a list of recipients. |
-
-Data sources `solidping_check`, `solidping_channel` and `solidping_status_page` look up existing
-objects by UID, slug or name.
-
-Every resource is imported with `terraform import <address> <org>/<uid>` (a section with
-`<org>/<statusPageUid>/<sectionUid>`). Reference documentation: [`docs/`](docs/index.md).
-
-Escalation policies and on-call schedules are not covered yet.
 | `solidping_escalation_policy` | The ordered steps a firing check walks through (users, schedules, connections, all admins). |
 | `solidping_on_call_schedule` | A daily or weekly rotation over an ordered list of users. |
 | `solidping_on_call_schedule_override` | A one-off override: one user takes the page for a fixed window. |
