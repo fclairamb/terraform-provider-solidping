@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+	"github.com/hashicorp/terraform-plugin-framework-timetypes/timetypes"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -231,6 +232,13 @@ func putBool(body client.Payload, key string, value types.Bool) {
 func putInt(body client.Payload, key string, value types.Int64) {
 	if !value.IsNull() && !value.IsUnknown() {
 		body[key] = value.ValueInt64()
+	}
+}
+
+// putRFC3339 adds key to the payload when the timestamp is set.
+func putRFC3339(body client.Payload, key string, value timetypes.RFC3339) {
+	if !value.IsNull() && !value.IsUnknown() {
+		body[key] = value.ValueString()
 	}
 }
 
