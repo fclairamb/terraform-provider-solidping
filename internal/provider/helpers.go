@@ -251,7 +251,7 @@ func putFloat64(body client.Payload, key string, value types.Float64) {
 
 // putStringSet adds key to the payload when the set is known. An empty set
 // writes `[]`, which list-valued API fields read as "clear this list"; a null
-// or unknown set is omitted ("leave alone" / "not yet known").
+// or unknown set is omitted ("leave alone" / "not yet known"). diags may be nil.
 func putStringSet(ctx context.Context, body client.Payload, key string, value types.Set, diags *diag.Diagnostics) {
 	if value.IsNull() || value.IsUnknown() {
 		return
@@ -259,8 +259,12 @@ func putStringSet(ctx context.Context, body client.Payload, key string, value ty
 
 	var values []string
 
-	diags.Append(value.ElementsAs(ctx, &values, false)...)
-	if diags.HasError() {
+	d := value.ElementsAs(ctx, &values, false)
+	if diags != nil {
+		diags.Append(d...)
+	}
+
+	if d.HasError() {
 		return
 	}
 

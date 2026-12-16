@@ -139,6 +139,11 @@ func (p *solidpingProvider) Resources(_ context.Context) []func() resource.Resou
 		newEscalationPolicyResource,
 		newOnCallScheduleResource,
 		newOnCallOverrideResource,
+		newSeverityResource,
+		newTeamResource,
+		newEventFeedResource,
+		newOrgParameterResource,
+		newPrivateRegionResource,
 	}
 }
 
@@ -150,5 +155,7 @@ func (p *solidpingProvider) DataSources(_ context.Context) []func() datasource.D
 		newStatusPageDataSource,
 		newEscalationPolicyDataSource,
 		newOnCallScheduleDataSource,
+		newSeverityDataSource,
+		newTeamDataSource,
 	}
 }
