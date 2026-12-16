@@ -1263,3 +1263,195 @@ resource "solidping_check" "c" {
 		},
 	})
 }
+
+func TestAccCheckResource_channels(t *testing.T) {
+	suffix := acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	name := "solidping_check.c"
+
+	// channelUIDs lists the raw server-side notification routing of the check.
+	channelUIDs := func(s *terraform.State) ([]string, error) {
+		rs, ok := s.RootModule().Resources[name]
+		if !ok {
+			return nil, fmt.Errorf("resource %s not in state", name)
+		}
+
+		channels, err := testAccClient().ListCheckChannels(context.Background(), rs.Primary.ID)
+		if err != nil {
+			return nil, err
+		}
+
+		uids := make([]string, 0, len(channels))
+		for _, cc := range channels {
+			uids = append(uids, cc.UID)
+		}
+
+		return uids, nil
+	}
+
+	// base is the two webhook channels: `webhook` is managed by the check,
+	// `other` is the out-of-band injection target.
+	base := testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_channel" "webhook" {
+  name     = "TF acc chan %[1]s"
+  type     = "webhook"
+  settings = jsonencode({ url = "https://acme.com/hook-%[1]s" })
+}
+
+resource "solidping_channel" "other" {
+  name     = "TF acc chan other %[1]s"
+  type     = "webhook"
+  settings = jsonencode({ url = "https://acme.com/hook-other-%[1]s" })
+}
+`, suffix)
+
+	configWithChannels := base + fmt.Sprintf(`
+resource "solidping_check" "c" {
+  slug   = "tf-acc-chan-%[1]s"
+  type   = "http"
+  config = jsonencode({ url = "https://acme.com/chan-%[1]s" })
+
+  channels = [solidping_channel.webhook.id]
+}
+`, suffix)
+
+	configUnmanaged := base + fmt.Sprintf(`
+resource "solidping_check" "c" {
+  slug   = "tf-acc-chan-%[1]s"
+  type   = "http"
+  config = jsonencode({ url = "https://acme.com/chan-%[1]s" })
+}
+`, suffix)
+
+	configEmpty := base + fmt.Sprintf(`
+resource "solidping_check" "c" {
+  slug     = "tf-acc-chan-%[1]s"
+  type     = "http"
+  config   = jsonencode({ url = "https://acme.com/chan-%[1]s" })
+
+  channels = []
+}
+`, suffix)
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy: resource.ComposeAggregateTestCheckFunc(
+			checkDestroyed("solidping_check", func(ctx context.Context, api *client.Client, rs *terraform.ResourceState) error {
+				_, err := api.GetCheck(ctx, rs.Primary.ID)
+
+				return err
+			}),
+			checkDestroyed("solidping_channel", func(ctx context.Context, api *client.Client, rs *terraform.ResourceState) error {
+				_, err := api.GetChannel(ctx, rs.Primary.ID)
+
+				return err
+			}),
+		),
+		Steps: []resource.TestStep{
+			// 1. Create with one managed channel; assert the raw routing.
+			{
+				Config: configWithChannels,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "channels.#", "1"),
+					func(s *terraform.State) error {
+						uids, err := channelUIDs(s)
+						if err != nil {
+							return err
+						}
+
+						webhookID := s.RootModule().Resources["solidping_channel.webhook"].Primary.ID
+						if len(uids) != 1 || uids[0] != webhookID {
+							return fmt.Errorf("expected routing [%s], got %v", webhookID, uids)
+						}
+
+						return nil
+					},
+				),
+			},
+			// 2. Import: `channels` is left unmanaged by design (like dependencies).
+			{
+				ResourceName:            name,
+				ImportState:             true,
+				ImportStateIdFunc:       importID(name),
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"channels"},
+			},
+			// 3. Re-apply the same config: the PUT must adopt the existing routing
+			// (no 409) and produce no diff.
+			{
+				Config: configWithChannels,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "channels.#", "1"),
+				),
+			},
+			// 4. Empty set detaches every channel.
+			{
+				Config: configEmpty,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "channels.#", "0"),
+					func(s *terraform.State) error {
+						uids, err := channelUIDs(s)
+						if err != nil {
+							return err
+						}
+						if len(uids) != 0 {
+							return fmt.Errorf("expected empty routing on the server, got %v", uids)
+						}
+
+						return nil
+					},
+				),
+			},
+			// 5. Unmanage: omit the attribute (transitions [] -> null), inject an
+			// out-of-band channel behind Terraform's back, and verify the next apply
+			// leaves it alone (plan-empty is asserted by the framework).
+			{
+				Config: configUnmanaged,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(name, "channels.#"),
+					func(s *terraform.State) error {
+						rs, ok := s.RootModule().Resources[name]
+						if !ok {
+							return fmt.Errorf("resource %s not in state", name)
+						}
+
+						otherID := s.RootModule().Resources["solidping_channel.other"].Primary.ID
+
+						return testAccClient().SetCheckChannels(context.Background(), rs.Primary.ID, []string{otherID})
+					},
+					func(s *terraform.State) error {
+						otherID := s.RootModule().Resources["solidping_channel.other"].Primary.ID
+						uids, err := channelUIDs(s)
+						if err != nil {
+							return err
+						}
+						if len(uids) != 1 || uids[0] != otherID {
+							return fmt.Errorf("expected injected routing [%s], got %v", otherID, uids)
+						}
+
+						return nil
+					},
+				),
+			},
+			// 6. The unmanaged routing survived the apply untouched.
+			{
+				Config: configUnmanaged,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(name, "channels.#"),
+					func(s *terraform.State) error {
+						otherID := s.RootModule().Resources["solidping_channel.other"].Primary.ID
+						uids, err := channelUIDs(s)
+						if err != nil {
+							return err
+						}
+						if len(uids) != 1 || uids[0] != otherID {
+							return fmt.Errorf("out-of-band routing was not preserved, got %v", uids)
+						}
+
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
