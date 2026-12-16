@@ -31,6 +31,13 @@ jobs:
         with:
           version: v2.16.0
       - run: go test ./... -count=1
+      # api/openapi.yaml must be the spec of SOLIDPING_VERSION. A Renovate bump PR gets it from
+      # api-spec.yml instead, so it is not checked here.
+      - name: api/openapi.yaml is the spec of SOLIDPING_VERSION
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'solidping-bump') }}
+        run: |
+          make api
+          git diff --exit-code -- api/openapi.yaml || (echo "::error::run 'make api' and commit the result" && exit 1)
 
   docs:
     name: Generated docs are up to date

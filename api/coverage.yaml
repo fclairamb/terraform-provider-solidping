@@ -1,0 +1,199 @@
+# Coverage of the SolidPing API (api/openapi.yaml, at SOLIDPING_VERSION) by the provider.
+# TestAPICoverage (internal/provider/api_coverage_test.go) fails when an operation of the spec is
+# not listed here, or when a request field of an operation a resource manages has no attribute.
+#
+# covered:  resource or data source type -> the operations it calls (or replaces).
+# gaps:     configuration the provider does not manage yet. Listed by the test, never failing it.
+#           Closing one = a resource, its acceptance test, and moving the operations to covered.
+# skipped:  not configuration (runtime data, one-off actions, sign-in, ...), with the reason.
+# fields:   per resource, request fields that are not attributes of the same name:
+#           rename (field: attribute), skip (field: reason) or gaps (field: note).
+covered:
+  data.solidping_channel: [getChannel, listChannels]
+  data.solidping_check: [getCheck]
+  data.solidping_check_group: [getCheckGroup]
+  data.solidping_escalation_policy: [getEscalationPolicy]
+  data.solidping_on_call_schedule: [getOncallSchedule]
+  data.solidping_severity: [getSeverity]
+  data.solidping_status_page: [getStatusPage]
+  data.solidping_team: [getTeam]
+  solidping_channel: [createChannel, getChannel, updateChannel, deleteChannel]
+  solidping_check: [createCheck, getCheck, updateCheck, deleteCheck, listCheckChannels, setCheckChannels,
+    listCheckDependencies, createCheckDependency, updateCheckDependency, deleteCheckDependency]
+  solidping_check_group: [createCheckGroup, getCheckGroup, updateCheckGroup, deleteCheckGroup]
+  solidping_escalation_policy: [createEscalationPolicy, getEscalationPolicy, updateEscalationPolicy, deleteEscalationPolicy]
+  solidping_event_feed: [listEventFeeds, createEventFeed, rotateEventFeed, revokeEventFeed]
+  solidping_maintenance_window: [createMaintenanceWindow, getMaintenanceWindow, updateMaintenanceWindow,
+    deleteMaintenanceWindow, listMaintenanceWindowChecks, setMaintenanceWindowChecks]
+  solidping_on_call_schedule: [createOncallSchedule, getOncallSchedule, updateOncallSchedule, deleteOncallSchedule]
+  solidping_on_call_schedule_override: [listOncallOverrides, createOncallOverride, deleteOncallOverride]
+  solidping_org_parameter: [listOrgParameters, getOrgParameter, setOrgParameter, deleteOrgParameter]
+  solidping_report_schedule: [createReportSchedule, getReportSchedule, updateReportSchedule, deleteReportSchedule]
+  solidping_severity: [createSeverity, getSeverity, updateSeverity, deleteSeverity]
+  solidping_slo: [createSlo, getSlo, updateSlo, deleteSlo, listSloAlertPolicies, getSloAlertPolicy, updateSloAlertPolicy]
+  solidping_status_page: [createStatusPage, getStatusPage, updateStatusPage, deleteStatusPage]
+  solidping_status_page_section: [listStatusPageSections, createStatusPageSection, getStatusPageSection,
+    updateStatusPageSection, deleteStatusPageSection, listStatusPageResources, createStatusPageResource,
+    updateStatusPageResource, deleteStatusPageResource, reorderStatusPageResources]
+  solidping_status_update: [createStatusUpdate, getStatusUpdate, updateStatusUpdate, deleteStatusUpdate]
+  solidping_team: [createTeam, getTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamLink,
+    removeTeamLink]
+gaps:
+- note: 'Organization settings (2FA requirement, session length, default escalation policy, ...): a solidping_org_settings
+    resource.'
+  operations: [getOrgSettings, updateOrgSettings]
+- note: Organization profile (name) and logo.
+  operations: [updateOrgProfile, uploadOrgLogo, deleteOrgLogo]
+- note: 'Default regions of new checks: a solidping_org_default_regions resource.'
+  operations: [getOrgDefaultRegions, setOrgDefaultRegions]
+- note: 'Organization members and invitations: solidping_member, solidping_invitation.'
+  operations: [listMembers, addMember, getMember, updateMember, removeMember, listInvitations, createInvitation,
+    deleteInvitation]
+- note: 'API tokens of the organization: a solidping_api_token resource.'
+  operations: [listOrgTokens, createToken, revokeToken]
+- note: Link between SolidPing users and their identity in an integration (Slack user id, ...).
+  operations: [listIntegrationIdentities, setIntegrationIdentity, deleteIntegrationIdentity]
+- note: Status page subscribers, webhook endpoints included.
+  operations: [listStatusPageSubscribers, subscribeToStatusPage, createStatusPageEndpointSubscriber, removeStatusPageSubscriber]
+- note: Status page kiosk token.
+  operations: [generateStatusPageKioskToken, revokeStatusPageKioskToken]
+- note: 'iCal feed of an on-call schedule: an attribute of solidping_on_call_schedule.'
+  operations: [enableOncallIcalFeed, disableOncallIcalFeed, rotateOncallIcalFeed]
+- note: 'Server-wide settings of a self-hosted instance (super admin): system parameters and regions.'
+  operations: [listSystemParameters, getSystemParameter, setSystemParameter, deleteSystemParameter, getSystemRegions,
+    setSystemRegions]
+skipped:
+- reason: Read-only listings with no data source yet (the resources look items up by uid or slug).
+  operations: [getOrgDependencyGraph, listCheckGroupTeams, listCheckGroups, listChecks, listEscalationPolicies,
+    listMaintenanceWindows, listOncallSchedules, listRegions, listReportSchedules, listSealingRecipients,
+    listSeverities, listSlos, listStatusPages, listStatusUpdates, listTeams]
+- reason: Other ways to write what the resources already manage (bulk, upsert by slug, manifests, reorder,
+    slug helpers).
+  operations: [addCheckChannel, applyManifest, bulkCreateStatusPageResources, bulkDeleteChecks, bulkUpdateChecks,
+    exportManifest, removeCheckChannel, reorderStatusPageSections, suggestCheckGroupSlug, switchChecksToAutoPlacement,
+    upsertCheck]
+- reason: One-off actions and runtime views of a check, not configuration.
+  operations: [aiCheckContract, aiCheckGenerate, approveCheckVersion, cancelCheckRun, captureCheckScreenshot,
+    checkTestRun, cloneCheck, diffCheckVersion, getCheckRun, getCheckStats, getCheckVersion, listCheckCrawlReports,
+    listCheckScreenshots, listCheckVersions, listVendorStatusComponents, rejectCheckVersion, resetCheckHistory,
+    restoreCheckVersion, rotateHeartbeatToken, runCheckNow, validateCheck]
+- reason: One-off actions and runtime views of other objects.
+  operations: [addMemberContact, completeAccessReview, getAccessReview, getSloBurndown, getSloHistory,
+    getSloStatus, listMemberCoverage, orgEventFeed, previewOncallSchedule, resolveA2AAgentCard, rotateChannelSecret,
+    sendMemberPagingNudge, syncIntegrationIdentities, testChannel, testReportSchedule, verifyStatusPageCustomDomain]
+- reason: Public status page endpoints, read by visitors.
+  operations: [customDomainAllowed, getEmbedWidgetV1, getStatusPageBadge, statusPageFeed, statusPageManifest,
+    unlockDefaultStatusPage, unlockStatusPage, viewDefaultStatusPage, viewPublicStatusPageIncidents, viewStatusPage,
+    viewStatusPageSummary]
+- reason: Status page incidents are runtime communication, written during an incident.
+  operations: [createStatusPageIncident, createStatusPageIncidentUpdate, getStatusPageIncident, listStatusPageIncidents,
+    updateStatusPageIncident]
+- reason: 'Creating or deleting an organization: done once, by a person who then configures it.'
+  operations: [createOrg, deleteOrg]
+- reason: Operations and diagnostics of a self-hosted server (super admin), not configuration.
+  operations: [getActivationFunnel, getAdminUser, getDiscordSetup, getEmailInboxConfig, getEmailInboxStatus,
+    getPublicConfig, getRegionHealth, getSchedulingLaneLoad, getSystemCheckJob, getSystemJob, getSystemJobChain,
+    getSystemJobStats, getUsage, impersonateUser, listAdminUsers, listSystemCheckJobs, listSystemJobs,
+    migrateRegion, sendTestEmail, syncEmailInbox, testEmailInbox, updateAdminUser]
+- reason: Agent binaries, downloaded by the agent itself.
+  operations: [downloadAgentRelease]
+- reason: 'Sign-in, sessions and the account of a person: not configuration.'
+  operations: [acceptInvite, beginPasskeyRegistration, changePassword, confirm2FA, confirmRegistration,
+    deleteMe, exchangeHandoffCode, exportMe, getCurrentUser, getDeviceConsent, getInvite, listAllTokens,
+    listAuthProviders, login, logout, pollDeviceToken, refreshToken, register, requestPasswordReset, resetPassword,
+    respondToDeviceConsent, setup2FA, startDeviceAuthorization, switchOrg, telegramCallback, telegramLogin,
+    updateMe]
+- reason: Public read-only views and runtime data, not configuration.
+  operations: [getBadge]
+- reason: Read-only catalog of check types and their config schemas.
+  operations: [getCheckConfigSchema, getOrgCheckConfigSchema, listCheckConfigSchemas, listCheckTypeSamples,
+    listCheckTypes, listVendorStatusCatalog]
+- reason: Discovery scans are one-off actions; the checks they find are managed with solidping_check.
+  operations: [cancelDiscoveryScan, dismissDiscoveredCheck, dismissDiscoveredGroup, getDiscoveryScan,
+    listDiscoveredChecks, listDiscoveryScans, listDiscoveryTypes, promoteDiscoveredChecks, startDiscoveryScan]
+- reason: Runtime state of email delivery.
+  operations: [deleteEmailSuppression, listEmailSuppressions]
+- reason: Plan limits, owned by the billing service or a super admin.
+  operations: [getAdminEntitlements, getEntitlements, listAdminEntitlements, listEntitlementsAudits, patchEntitlements,
+    releaseAdminEntitlements, setAdminEntitlements, setEntitlements]
+- reason: Runtime data (events, exports, evidence packs).
+  operations: [exportEvents, getEvidencePack, listCheckEvents, listEvents, listIncidentEvents]
+- reason: 'Files produced by checks (screenshots, reports): runtime data.'
+  operations: [deleteFile, downloadFile, getFile, listFiles]
+- reason: Incidents are runtime state, driven by checks and people.
+  operations: [acknowledgeIncident, addIncidentComment, addIncidentTargets, declareIncident, draftIncidentPostmortem,
+    getIncident, getIncidentInsights, listIncidentPublications, listIncidents, publishIncident, removeIncidentTarget,
+    resolveIncident, snoozeIncident, unacknowledgeIncident, unpublishIncident, unsnoozeIncident, updateIncidentPostmortem]
+- reason: 'Background jobs: runtime state.'
+  operations: [cancelJob, createJob, getAdminJob, getAdminJobChain, getCheckJob, getJob, getJobStats,
+    listAdminJobs, listCheckJobs, listJobs]
+- reason: Labels are attributes of checks; the list is read-only.
+  operations: [listLabels]
+- reason: Health, version and diagnostics of the server.
+  operations: [getCostDistribution, getHealth, getLastSchedulingReview, getLimits, getMemory, getSchedulingReview,
+    getVersion]
+- reason: 'Requests a person makes to join an organization: a workflow, not configuration.'
+  operations: [approveMembershipRequest, cancelMembershipRequest, createMembershipRequest, listMyMembershipRequests,
+    listOrgMembershipRequests, rejectMembershipRequest]
+- reason: Notification history and the personal notification settings of the signed-in user.
+  operations: [addMyNotificationContact, confirmMyNotificationContact, createMyDiscordLink, createMyTelegramLink,
+    getIncidentNotification, getNotification, listIncidentNotifications, listMyNotificationRoutes, listMyNotifications,
+    listNotifications, listUserNotifications, removeMyNotificationContact, testMyNotificationRoute, updateMyNotificationRoute,
+    verifyMyNotificationContact]
+- reason: 'Key rotation of a running agent: an action, not configuration.'
+  operations: [rotateAgentSealingKey]
+- reason: 'Check results and availability: runtime data.'
+  operations: [getCheckAvailability, getCheckAvailabilityBuckets, getOrgAvailabilityBuckets, getOrgResult,
+    listOrgResults]
+- reason: Support inbox of the hosted service.
+  operations: [createSupportMessage, getSupportThread, listSupportMessages, listSupportThreads, resendSupportMessage,
+    updateSupportThread]
+- reason: Public free tools.
+  operations: [runTool]
+fields:
+  solidping_check:
+    rename:
+      connectionUids: channels
+      parentCheckUid: parent_slug
+    skip:
+      resolveOpenIncidents: One-shot option of an update that disables a check, not state.
+    gaps:
+      degradedEnabled: Degraded state thresholds.
+      degradedFailures: Degraded state thresholds.
+      degradedFailuresWindow: Degraded state thresholds.
+      degradedSlow: Degraded state thresholds.
+      degradedSlowWindow: Degraded state thresholds.
+      slowThresholdMs: Degraded state thresholds.
+      failQuorum: Regions that must fail before an incident opens.
+      flapBackoffFactor: Flapping protection.
+      flappingWindowSeconds: Flapping protection.
+      maxRecoveryMultiplier: Flapping protection.
+      regionPool: Candidate regions of the automatic placement.
+      regionSpread: Offset between the runs of the regions.
+      reminderIntervalSeconds: Incident reminders.
+      tracerouteOnFailure: Traceroute on failure.
+  solidping_check_group:
+    gaps:
+      parentUid: Nested check groups.
+  solidping_escalation_policy:
+    rename:
+      steps: step
+  solidping_maintenance_window:
+    gaps:
+      slug: Slug of the window.
+      statusPageUids: Status pages the window is published on.
+      notifySubscribers: Mail the subscribers of those pages.
+  solidping_status_page:
+    skip:
+      checkUids: Seeds the default section at creation; sections are managed with solidping_status_page_section.
+      historyDays: Deprecated in favour of historyPeriod (history_period).
+    gaps:
+      maintenancePastDays: Maintenance windows shown on the page.
+      maintenanceUpcomingDays: Maintenance windows shown on the page.
+      settings: Display settings (availability thresholds, ...).
+  solidping_status_page_section:
+    skip:
+      uids: The order of the resources follows the resources list.
+    gaps:
+      autoPublish: Per-resource override of the page auto-publication.
+      settings: Section display settings.

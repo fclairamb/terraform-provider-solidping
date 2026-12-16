@@ -1,0 +1,42 @@
+# A Renovate PR that bumps SOLIDPING_VERSION (label `solidping-bump`) only changes GNUmakefile.
+# Download the spec of the new version into api/openapi.yaml and push it to the PR branch, so that
+# TestAPICoverage (in `go test ./...`) checks the provider against the new API: it fails while
+# an operation or a request field of that API is not classified in api/coverage.yaml.
+#
+# Secrets:
+#   CI_PAT   token used to push, so that the push triggers CI again (a push made with GITHUB_TOKEN
+#            does not; CI can then be started by hand with workflow_dispatch).
+name: API spec
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: write
+
+jobs:
+  spec:
+    if: >-
+      contains(github.event.pull_request.labels.*.name, 'solidping-bump') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          token: ${{ secrets.CI_PAT || github.token }}
+      - run: make api
+      - name: Commit the new spec
+        run: |
+          if git diff --quiet -- api/openapi.yaml; then
+            echo "The spec did not change"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add api/openapi.yaml
+          git commit -m "chore(api): update api/openapi.yaml to the new SolidPing version"
+          git push
