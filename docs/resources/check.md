@@ -101,6 +101,11 @@ variable "monitor_password" {
 
 ### Optional
 
+- `channels` (Set of String) UIDs of the channels (`solidping_channel.<name>.id`) this check notifies when it has an incident. Only notify-capable channels are allowed (webhook, email, chat integrations — not event sources like `kubernetes`).
+
+**Managed vs unmanaged:** omit the attribute entirely to leave existing notification routing untouched (it is not managed and never shows as drift) — omitting `channels` never detaches channels. Set it — even to `[]` — to reconcile the routing exactly: the set replaces whatever channels the check currently notifies, so `[]` detaches all of them.
+
+**Import:** `terraform import` leaves `channels` unmanaged until you write the attribute; the first apply then replaces the channel set with the ones you listed.
 - `check_group_uid` (String) UID of the check group this check belongs to.
 - `config_sensitive` (String, Sensitive) Secret configuration keys, as a JSON object merged over `config` when the check is written. Never read back from the server. Removing a key clears the stored secret.
 - `dependencies` (Attributes Set) Outgoing dependencies: the checks this check depends on. Only OUTGOING edges can be declared here; a check that depends on this one declares the edge in its own `dependencies`. Each element needs `parent_slug` (the parent check's `slug`) and `kind`.
