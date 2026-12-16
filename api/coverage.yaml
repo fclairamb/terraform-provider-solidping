@@ -25,9 +25,12 @@ covered:
   solidping_event_feed: [listEventFeeds, createEventFeed, rotateEventFeed, revokeEventFeed]
   solidping_maintenance_window: [createMaintenanceWindow, getMaintenanceWindow, updateMaintenanceWindow,
     deleteMaintenanceWindow, listMaintenanceWindowChecks, setMaintenanceWindowChecks]
-  solidping_on_call_schedule: [createOncallSchedule, getOncallSchedule, updateOncallSchedule, deleteOncallSchedule]
+  solidping_on_call_schedule: [createOncallSchedule, getOncallSchedule, updateOncallSchedule, deleteOncallSchedule,
+    enableOncallIcalFeed, disableOncallIcalFeed, rotateOncallIcalFeed]
   solidping_on_call_schedule_override: [listOncallOverrides, createOncallOverride, deleteOncallOverride]
+  solidping_org_default_regions: [getOrgDefaultRegions, setOrgDefaultRegions]
   solidping_org_parameter: [listOrgParameters, getOrgParameter, setOrgParameter, deleteOrgParameter]
+  solidping_org_settings: [getOrgSettings, updateOrgSettings]
   solidping_report_schedule: [createReportSchedule, getReportSchedule, updateReportSchedule, deleteReportSchedule]
   solidping_severity: [createSeverity, getSeverity, updateSeverity, deleteSeverity]
   solidping_slo: [createSlo, getSlo, updateSlo, deleteSlo, listSloAlertPolicies, getSloAlertPolicy, updateSloAlertPolicy]
@@ -39,13 +42,8 @@ covered:
   solidping_team: [createTeam, getTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamLink,
     removeTeamLink]
 gaps:
-- note: 'Organization settings (2FA requirement, session length, default escalation policy, ...): a solidping_org_settings
-    resource.'
-  operations: [getOrgSettings, updateOrgSettings]
 - note: Organization profile (name) and logo.
   operations: [updateOrgProfile, uploadOrgLogo, deleteOrgLogo]
-- note: 'Default regions of new checks: a solidping_org_default_regions resource.'
-  operations: [getOrgDefaultRegions, setOrgDefaultRegions]
 - note: 'Organization members and invitations: solidping_member, solidping_invitation.'
   operations: [listMembers, addMember, getMember, updateMember, removeMember, listInvitations, createInvitation,
     deleteInvitation]
@@ -57,8 +55,6 @@ gaps:
   operations: [listStatusPageSubscribers, subscribeToStatusPage, createStatusPageEndpointSubscriber, removeStatusPageSubscriber]
 - note: Status page kiosk token.
   operations: [generateStatusPageKioskToken, revokeStatusPageKioskToken]
-- note: 'iCal feed of an on-call schedule: an attribute of solidping_on_call_schedule.'
-  operations: [enableOncallIcalFeed, disableOncallIcalFeed, rotateOncallIcalFeed]
 - note: 'Server-wide settings of a self-hosted instance (super admin): system parameters and regions.'
   operations: [listSystemParameters, getSystemParameter, setSystemParameter, deleteSystemParameter, getSystemRegions,
     setSystemRegions]

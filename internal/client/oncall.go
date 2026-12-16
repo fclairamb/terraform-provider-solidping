@@ -117,6 +117,36 @@ func (c *Client) DeleteOnCallSchedule(ctx context.Context, uid string) error {
 	return c.do(ctx, http.MethodDelete, c.orgPath("on-call-schedules", uid), nil, nil)
 }
 
+// ICalFeed is the secret feed of a schedule. The URL is relative to the
+// server root; the secret is shown only by enable and rotate.
+type ICalFeed struct {
+	Secret string `json:"secret"`
+	URL    string `json:"url"`
+}
+
+// EnableOnCallICalFeed turns the iCal feed of a schedule on with a new secret
+// (a feed that is already on gets a new URL, like a rotation).
+func (c *Client) EnableOnCallICalFeed(ctx context.Context, uid string) (*ICalFeed, error) {
+	var out ICalFeed
+
+	return &out, c.do(ctx, http.MethodPost, c.orgPath("on-call-schedules", uid, "ical-feed", "enable"), nil, &out)
+}
+
+// RotateOnCallICalFeed replaces the secret of the feed: the old URL stops working.
+func (c *Client) RotateOnCallICalFeed(ctx context.Context, uid string) (*ICalFeed, error) {
+	var out ICalFeed
+
+	return &out, c.do(ctx, http.MethodPost, c.orgPath("on-call-schedules", uid, "ical-feed", "rotate"), nil, &out)
+}
+
+// DisableOnCallICalFeed turns the iCal feed off: its URL answers 410 from then on.
+func (c *Client) DisableOnCallICalFeed(ctx context.Context, uid string) error {
+	return c.do(ctx, http.MethodPost, c.orgPath("on-call-schedules", uid, "ical-feed", "disable"), nil, nil)
+}
+
+// Endpoint is the server root the client talks to.
+func (c *Client) Endpoint() string { return c.endpoint }
+
 // --- On-call schedule overrides ---
 
 // OnCallOverride is a temporary roster override of a schedule. The wire

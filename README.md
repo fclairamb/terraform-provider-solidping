@@ -51,13 +51,15 @@ The token is an organization-scoped personal access token, created in the dashbo
 | `solidping_slo` | Service level objective on a check or check group, with its built-in burn-rate alert policies. |
 | `solidping_report_schedule` | Recurring availability report emailed to a list of recipients. |
 | `solidping_escalation_policy` | The ordered steps a firing check walks through (users, schedules, connections, all admins). |
-| `solidping_on_call_schedule` | A daily or weekly rotation over an ordered list of users. |
+| `solidping_on_call_schedule` | A daily or weekly rotation over an ordered list of users, and its iCal feed. |
 | `solidping_on_call_schedule_override` | A one-off override: one user takes the page for a fixed window. |
 | `solidping_severity` | Severity of the incident lifecycle, with its notification channels and the default. |
 | `solidping_team` | Organization members and their view/edit access to check groups. |
 | `solidping_event_feed` | Atom feed of events; the secret and URL are shown once and live in the state. |
 | `solidping_org_parameter` | `${param:KEY}` values; secret values are write-only. |
 | `solidping_private_region` | Private location agents run checks from (`@slug`). |
+| `solidping_org_settings` | Settings of the organization: two-factor requirement, session length, default escalation policy, reminders, status page embedding. |
+| `solidping_org_default_regions` | Regions a check created without `regions` runs from. |
 
 Data sources `solidping_check`, `solidping_channel`, `solidping_status_page`, `solidping_severity`,
 `solidping_team`, `solidping_escalation_policy` and `solidping_on_call_schedule` look up existing
@@ -65,7 +67,7 @@ objects (by UID, slug or name where the server has one — escalation policies a
 slug, so they are looked up by uid).
 
 Every resource is imported with `terraform import <address> <org>/<uid>` (a status page section with
-`<org>/<statusPageUid>/<sectionUid>`, an on-call schedule override with `<org>/<scheduleUid>/<overrideUid>`).
+`<org>/<statusPageUid>/<sectionUid>`, an on-call schedule override with `<org>/<scheduleUid>/<overrideUid>`, the organization settings and default regions with `<org>`).
 Reference documentation: [`docs/`](docs/index.md).
 
 ### How secrets are handled
