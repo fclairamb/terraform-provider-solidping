@@ -53,6 +53,7 @@ type checkModel struct {
 	CheckGroupUID       types.String         `tfsdk:"check_group_uid"`
 	EscalationPolicyUID types.String         `tfsdk:"escalation_policy_uid"`
 	Dependencies        types.Set            `tfsdk:"dependencies"`
+	Channels            types.Set            `tfsdk:"channels"`
 }
 
 // dependencyElement is the shape of one `dependencies` entry as written in the
@@ -178,6 +179,20 @@ func (r *checkResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 				Optional: true,
 				MarkdownDescription: "UID of the escalation policy assigned to this check. " +
 					"When omitted, the check inherits its group's policy, then the organization default.",
+			},
+			"channels": schema.SetAttribute{
+				ElementType: types.StringType,
+				Optional:    true,
+				MarkdownDescription: "UIDs of the channels (`solidping_channel.<name>.id`) this check notifies when " +
+					"it has an incident. Only notify-capable channels are allowed (webhook, email, chat " +
+					"integrations — not event sources like `kubernetes`).\n\n" +
+					"**Managed vs unmanaged:** omit the attribute entirely to leave existing notification " +
+					"routing untouched (it is not managed and never shows as drift) — omitting `channels` " +
+					"never detaches channels. Set it — even to `[]` — to reconcile the routing exactly: " +
+					"the set replaces whatever channels the check currently notifies, so `[]` detaches all " +
+					"of them.\n\n" +
+					"**Import:** `terraform import` leaves `channels` unmanaged until you write the " +
+					"attribute; the first apply then replaces the channel set with the ones you listed.",
 			},
 			"dependencies": schema.SetNestedAttribute{
 				Optional: true,
@@ -625,6 +640,79 @@ func (r *checkResource) finalizeDependencies(
 	}
 }
 
+// applyChannels builds the `channels` state value from a server read. The attribute is
+// managed (prior non-null) whenever this is called, so an empty server set is stored as an
+// empty set, never as null.
+func applyChannels(ctx context.Context, server []client.CheckChannel, diags *diag.Diagnostics) types.Set {
+	uids := make([]string, 0, len(server))
+	for _, cc := range server {
+		uids = append(uids, cc.UID)
+	}
+
+	value, d := types.SetValueFrom(ctx, types.StringType, uids)
+	diags.Append(d...)
+
+	return value
+}
+
+// finalizeChannels runs the shared channel-routing tail of Create/Update: error on unknown
+// values, no-op on an unmanaged set, otherwise replace the whole routing with the plan and
+// read it back.
+func (r *checkResource) finalizeChannels(
+	ctx context.Context, uid string, plan types.Set, diags *diag.Diagnostics,
+) types.Set {
+	switch {
+	case plan.IsUnknown():
+		// Defensive: referenced channel ids are resolved by the plan, so this
+		// should not be reachable.
+		diags.AddError("Channels unknown",
+			"`channels` still contains unknown values at apply time. "+
+				"This should not happen — please report it with your configuration.")
+
+		return plan
+	case plan.IsNull():
+		return types.SetNull(types.StringType) // unmanaged; leave server routing
+	default:
+		var uids []string
+
+		diags.Append(plan.ElementsAs(ctx, &uids, false)...)
+		if diags.HasError() {
+			return plan
+		}
+
+		if err := r.api.SetCheckChannels(ctx, uid, uids); err != nil {
+			addChannelError(diags, err)
+
+			return plan
+		}
+
+		channels, err := r.api.ListCheckChannels(ctx, uid)
+		if err != nil {
+			addAPIError(diags, "read the notification channels of the check", err)
+
+			return plan
+		}
+
+		return applyChannels(ctx, channels, diags)
+	}
+}
+
+// addChannelError reports a channel-routing error, translating the server's 404 on an
+// unknown channel uid into an actionable hint.
+func addChannelError(diags *diag.Diagnostics, err error) {
+	if client.IsNotFound(err) {
+		diags.AddError("SolidPing API error",
+			"Could not set the notification channels of the check: "+err.Error()+". "+
+				"One of the `channels` UIDs was not found in this organization; reference "+
+				"channels as `solidping_channel.<name>.id`. Only notify-capable channels "+
+				"(webhook, email, chat integrations) can be attached.")
+
+		return
+	}
+
+	addAPIError(diags, "set the notification channels of the check", err)
+}
+
 func (r *checkResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan, config checkModel
 
@@ -650,6 +738,11 @@ func (r *checkResource) Create(ctx context.Context, req resource.CreateRequest, 
 	plan.apply(ctx, check, &resp.Diagnostics)
 
 	plan.Dependencies = r.finalizeDependencies(ctx, check.UID, plan.Dependencies, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	plan.Channels = r.finalizeChannels(ctx, check.UID, plan.Channels, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -700,6 +793,23 @@ func (r *checkResource) Read(ctx context.Context, req resource.ReadRequest, resp
 		state.Dependencies = applyDependencies(ctx, state.Dependencies, deps, &resp.Diagnostics)
 	}
 
+	if !state.Channels.IsNull() && !state.Channels.IsUnknown() {
+		channels, err := r.api.ListCheckChannels(ctx, state.ID.ValueString())
+		if client.IsNotFound(err) {
+			resp.State.RemoveResource(ctx) // check deleted mid-read
+
+			return
+		}
+
+		if err != nil {
+			addAPIError(&resp.Diagnostics, "read the notification channels of the check", err)
+
+			return
+		}
+
+		state.Channels = applyChannels(ctx, channels, &resp.Diagnostics)
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -729,6 +839,11 @@ func (r *checkResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	plan.apply(ctx, check, &resp.Diagnostics)
 
 	plan.Dependencies = r.finalizeDependencies(ctx, state.ID.ValueString(), plan.Dependencies, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	plan.Channels = r.finalizeChannels(ctx, state.ID.ValueString(), plan.Channels, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
