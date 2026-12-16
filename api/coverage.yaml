@@ -157,21 +157,6 @@ fields:
       parentCheckUid: parent_slug
     skip:
       resolveOpenIncidents: One-shot option of an update that disables a check, not state.
-    gaps:
-      degradedEnabled: Degraded state thresholds.
-      degradedFailures: Degraded state thresholds.
-      degradedFailuresWindow: Degraded state thresholds.
-      degradedSlow: Degraded state thresholds.
-      degradedSlowWindow: Degraded state thresholds.
-      slowThresholdMs: Degraded state thresholds.
-      failQuorum: Regions that must fail before an incident opens.
-      flapBackoffFactor: Flapping protection.
-      flappingWindowSeconds: Flapping protection.
-      maxRecoveryMultiplier: Flapping protection.
-      regionPool: Candidate regions of the automatic placement.
-      regionSpread: Offset between the runs of the regions.
-      reminderIntervalSeconds: Incident reminders.
-      tracerouteOnFailure: Traceroute on failure.
   solidping_check_group:
     gaps:
       parentUid: Nested check groups.

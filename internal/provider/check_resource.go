@@ -54,6 +54,8 @@ type checkModel struct {
 	EscalationPolicyUID types.String         `tfsdk:"escalation_policy_uid"`
 	Dependencies        types.Set            `tfsdk:"dependencies"`
 	Channels            types.Set            `tfsdk:"channels"`
+
+	checkBehaviourModel
 }
 
 // dependencyElement is the shape of one `dependencies` entry as written in the
@@ -244,6 +246,10 @@ func (r *checkResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 			},
 		},
 	}
+
+	for name, attribute := range checkBehaviourAttributes() {
+		resp.Schema.Attributes[name] = attribute
+	}
 }
 
 func (r *checkResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
@@ -291,6 +297,13 @@ func (r *checkResource) payload(
 		priorSensitive,
 	)
 
+	var stateBehaviour *checkBehaviourModel
+	if state != nil {
+		stateBehaviour = &state.checkBehaviourModel
+	}
+
+	putBehaviour(ctx, body, &config.checkBehaviourModel, stateBehaviour, diags)
+
 	if state == nil {
 		// Create: optional fields are simply left out.
 		body["type"] = plan.Type.ValueString()
@@ -328,6 +341,7 @@ func (m *checkModel) apply(ctx context.Context, check *client.Check, diags *diag
 	m.Placement = types.StringValue(check.Placement)
 	m.CheckGroupUID = optionalString(deref(check.CheckGroupUID), m.CheckGroupUID)
 	m.EscalationPolicyUID = optionalString(deref(check.EscalationPolicyUID), m.EscalationPolicyUID)
+	m.applyBehaviour(ctx, check, diags)
 
 	if check.RegionCount != nil {
 		m.RegionCount = types.Int64Value(*check.RegionCount)

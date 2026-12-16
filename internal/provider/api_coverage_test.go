@@ -116,8 +116,13 @@ func TestAPICoverage(t *testing.T) {
 					continue
 				}
 
-				if _, ok := rules.Gaps[field]; ok {
-					gaps = append(gaps, fmt.Sprintf("%s.%s (%s)", typ, field, rules.Gaps[field]))
+				if note, ok := rules.Gaps[field]; ok {
+					if attrs[attr] {
+						fail("%s: %s is listed as a gap but attribute %q exists: remove it from fields.%s.gaps "+
+							"in api/coverage.yaml", typ, field, attr, typ)
+					}
+
+					gaps = append(gaps, fmt.Sprintf("%s.%s (%s)", typ, field, note))
 
 					continue
 				}

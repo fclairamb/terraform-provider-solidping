@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 )
 
@@ -27,6 +28,21 @@ type Check struct {
 	CheckGroupUID       *string           `json:"checkGroupUid"`
 	EscalationPolicyUID *string           `json:"escalationPolicyUid"`
 	Status              string            `json:"status"`
+
+	DegradedEnabled         bool            `json:"degradedEnabled"`
+	DegradedFailures        int64           `json:"degradedFailures"`
+	DegradedFailuresWindow  int64           `json:"degradedFailuresWindow"`
+	DegradedSlow            int64           `json:"degradedSlow"`
+	DegradedSlowWindow      int64           `json:"degradedSlowWindow"`
+	SlowThresholdMs         int64           `json:"slowThresholdMs"`
+	FailQuorum              json.RawMessage `json:"failQuorum"`
+	FlapBackoffFactor       int64           `json:"flapBackoffFactor"`
+	FlappingWindowSeconds   int64           `json:"flappingWindowSeconds"`
+	MaxRecoveryMultiplier   int64           `json:"maxRecoveryMultiplier"`
+	RegionPool              []string        `json:"regionPool"`
+	RegionSpread            *string         `json:"regionSpread"`
+	ReminderIntervalSeconds *int64          `json:"reminderIntervalSeconds"`
+	TracerouteOnFailure     string          `json:"tracerouteOnFailure"`
 }
 
 // CreateCheck creates a check.
@@ -425,4 +441,20 @@ func (c *Client) UpdateCheckGroup(ctx context.Context, uid string, body Payload)
 // DeleteCheckGroup deletes a check group.
 func (c *Client) DeleteCheckGroup(ctx context.Context, uid string) error {
 	return c.do(ctx, http.MethodDelete, c.orgPath("check-groups", uid), nil, nil)
+}
+
+// Region is a region checks can run from.
+type Region struct {
+	Slug  string `json:"slug"`
+	Name  string `json:"name"`
+	Emoji string `json:"emoji"`
+}
+
+// ListRegions lists the regions available to the organization.
+func (c *Client) ListRegions(ctx context.Context) ([]Region, error) {
+	var out struct {
+		Data []Region `json:"data"`
+	}
+
+	return out.Data, c.do(ctx, http.MethodGet, c.orgPath("regions"), nil, &out)
 }

@@ -108,6 +108,11 @@ variable "monitor_password" {
 **Import:** `terraform import` leaves `channels` unmanaged until you write the attribute; the first apply then replaces the channel set with the ones you listed.
 - `check_group_uid` (String) UID of the check group this check belongs to.
 - `config_sensitive` (String, Sensitive) Secret configuration keys, as a JSON object merged over `config` when the check is written. Never read back from the server. Removing a key clears the stored secret.
+- `degraded_enabled` (Boolean) Whether degraded detection runs on this check (on by default for new checks). Turning it off resolves the open degraded incident.
+- `degraded_failures` (Number) Degraded detection, failure rule: fires when this many of the last `degraded_failures_window` probes failed. `0` turns the rule off. At most `degraded_failures_window`. Defaults to the server default.
+- `degraded_failures_window` (Number) Window of the failure rule, in probes. Defaults to the server default.
+- `degraded_slow` (Number) Degraded detection, slow rule: fires when this many of the last `degraded_slow_window` successful probes took longer than `slow_threshold_ms`. `0` turns the rule off. Defaults to the server default.
+- `degraded_slow_window` (Number) Window of the slow rule, in probes. Defaults to the server default.
 - `dependencies` (Attributes Set) Outgoing dependencies: the checks this check depends on. Only OUTGOING edges can be declared here; a check that depends on this one declares the edge in its own `dependencies`. Each element needs `parent_slug` (the parent check's `slug`) and `kind`.
 
 **Managed vs unmanaged:** omit the attribute entirely to leave existing dependencies untouched (they are not managed and never show as drift) — unlike `labels`, omitting `dependencies` never removes edges. Set it — even to `[]` — to reconcile the dependencies exactly: missing edges are created, changed `kind` or `description` are updated, and removed edges are deleted.
@@ -126,13 +131,22 @@ variable "monitor_password" {
 - `description` (String) What this check monitors.
 - `enabled` (Boolean) Whether the check runs. Defaults to `true`.
 - `escalation_policy_uid` (String) UID of the escalation policy assigned to this check. When omitted, the check inherits its group's policy, then the organization default.
+- `fail_quorum` (String) How many regions must be failing before the check is down and an incident opens: `default` (all regions for one or two, a majority for three or more), `all`, `majority`, or a number of regions from `1` to `100` written as a string (`"2"`). Fewer failing regions make a regional issue, with no incident.
+- `flap_backoff_factor` (Number) Flapping protection: each flap multiplies the recovery time needed before an incident resolves by this factor. `1` turns it off. Defaults to the server default.
+- `flapping_window_seconds` (Number) Flapping protection: rolling window, in seconds, over which flaps are counted. `0` turns adaptive recovery off. Defaults to the server default.
 - `labels` (Map of String) Key-value labels, used to filter checks and to feed status-page section selectors.
+- `max_recovery_multiplier` (Number) Flapping protection: cap of the recovery time, as a multiple of the base recovery period. Defaults to the server default.
 - `name` (String) Display name. Derived from the target by the server when omitted.
 - `period` (String) Interval between two runs, as `HH:MM:SS` (e.g. `00:01:00`). Defaults to the server default (one minute).
 - `placement` (String) `pinned` (the `regions` list never moves) or `auto` (the scheduler picks `region_count` healthy regions). Derived from `regions` when omitted.
 - `region_count` (Number) Automatic placement only: how many regions run the check.
+- `region_pool` (List of String) Automatic placement only: the cloud regions the scheduler may choose from. Setting it implies `placement = "auto"`. Omitted: any cloud region.
+- `region_spread` (String) Offset between the runs of the regions, as `HH:MM:SS`, lower than `period`. Omitted: the period divided by the number of regions.
 - `regions` (List of String) Region slugs the check runs from. Setting it pins the check to these regions. When omitted, the server places the check and this attribute reports the current placement.
+- `reminder_interval_seconds` (Number) Notify the channels again every this many seconds while an incident stays open and unacknowledged: `0` turns reminders off, otherwise 900 to 86400. Omitted: the organization default.
+- `slow_threshold_ms` (Number) Response time above which a successful probe counts as slow, in milliseconds. `0` turns the slow rule off. Defaults to the server default.
 - `slug` (String) URL-friendly identifier, unique in the organization. Derived by the server when omitted.
+- `traceroute_on_failure` (String) Capture a traceroute when a network failure opens an incident: `inherit` (the organization default), `on` or `off`. Defaults to `inherit`.
 
 ### Read-Only
 
