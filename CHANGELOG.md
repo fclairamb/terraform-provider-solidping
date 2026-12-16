@@ -1,11 +1,11 @@
 # Changelog
 
-## [0.2.0](https://github.com/fclairamb/terraform-provider-solidping/compare/v0.1.0...v0.2.0) (2026-12-01)
+## [0.2.0](https://github.com/fclairamb/terraform-provider-solidping/compare/v0.1.0...v0.2.0) (2026-12-05)
 
 
 ### Features
 
-* check dependencies on solidping_check ([3182450](https://github.com/fclairamb/terraform-provider-solidping/commit/3182450b8a518dc9d3c0878f91162c093f710937))
+* check groups (`solidping_check_group` resource and data source) ([#13](https://github.com/fclairamb/terraform-provider-solidping/issues/13)) ([5ac3730](https://github.com/fclairamb/terraform-provider-solidping/commit/5ac37306b3fa6724f89ae215a4e2186a6b121fde))
 * check dependencies on solidping_check ([#14](https://github.com/fclairamb/terraform-provider-solidping/issues/14)) ([3182450](https://github.com/fclairamb/terraform-provider-solidping/commit/3182450b8a518dc9d3c0878f91162c093f710937))
 
 
