@@ -168,7 +168,7 @@ func (r *eventFeedResource) Create(ctx context.Context, req resource.CreateReque
 	}
 
 	body := client.Payload{"name": plan.Name.ValueString()}
-	putStringSet(body, "eventTypes", plan.EventTypes, &resp.Diagnostics)
+	putStringSet(ctx, body, "eventTypes", plan.EventTypes, &resp.Diagnostics)
 
 	if resp.Diagnostics.HasError() {
 		return

@@ -5,21 +5,6 @@ import (
 	"net/http"
 )
 
-// OrgMember is one member of the organization.
-type OrgMember struct {
-	UID     string `json:"uid"`
-	UserUID string `json:"userUid"`
-	Email   string `json:"email"`
-	Role    string `json:"role"`
-}
-
-// ListOrgMembers lists the members of the organization.
-func (c *Client) ListOrgMembers(ctx context.Context) ([]OrgMember, error) {
-	var out listEnvelope[OrgMember]
-
-	return out.Data, c.do(ctx, http.MethodGet, c.orgPath("members"), nil, &out)
-}
-
 // Severity classifies the incidents of the organization.
 type Severity struct {
 	UID         string   `json:"uid"`

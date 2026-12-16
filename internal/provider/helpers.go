@@ -251,20 +251,20 @@ func putFloat64(body client.Payload, key string, value types.Float64) {
 
 // putStringSet adds key to the payload when the set is known. An empty set
 // writes `[]`, which list-valued API fields read as "clear this list"; a null
-// or unknown set is omitted ("leave alone" / "not yet known").
+// or unknown set is omitted ("leave alone" / "not yet known"). diags may be nil.
 func putStringSet(ctx context.Context, body client.Payload, key string, value types.Set, diags *diag.Diagnostics) {
-// putStringSet adds key to the payload when the value is known: a known empty
-// set is written as an empty JSON list, which is how the API clears a set.
-// Unknown values (unset optional-computed attributes) are omitted.
-func putStringSet(body client.Payload, key string, value types.Set, diags *diag.Diagnostics) {
 	if value.IsNull() || value.IsUnknown() {
 		return
 	}
 
 	var values []string
 
-	diags.Append(value.ElementsAs(ctx, &values, false)...)
-	if diags.HasError() {
+	d := value.ElementsAs(ctx, &values, false)
+	if diags != nil {
+		diags.Append(d...)
+	}
+
+	if d.HasError() {
 		return
 	}
 
@@ -273,14 +273,6 @@ func putStringSet(body client.Payload, key string, value types.Set, diags *diag.
 	}
 
 	body[key] = values
-	out := make([]string, 0, len(value.Elements()))
-
-	d := value.ElementsAs(context.Background(), &out, false)
-	if diags != nil {
-		diags.Append(d...)
-	}
-
-	body[key] = out
 }
 
 func addAPIError(diags *diag.Diagnostics, action string, err error) {

@@ -113,7 +113,7 @@ func (r *severityResource) payload(plan, state *severityModel) client.Payload {
 		body["description"] = stringOrEmpty(plan.Description)
 	}
 
-	putStringSet(body, "channels", plan.Channels, nil)
+	putStringSet(context.Background(), body, "channels", plan.Channels, nil)
 	putBool(body, "isDefault", plan.IsDefault)
 
 	return body
