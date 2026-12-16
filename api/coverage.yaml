@@ -157,28 +157,18 @@ fields:
       parentCheckUid: parent_slug
     skip:
       resolveOpenIncidents: One-shot option of an update that disables a check, not state.
-  solidping_check_group:
-    gaps:
-      parentUid: Nested check groups.
   solidping_escalation_policy:
     rename:
       steps: step
   solidping_maintenance_window:
-    gaps:
-      slug: Slug of the window.
-      statusPageUids: Status pages the window is published on.
-      notifySubscribers: Mail the subscribers of those pages.
+    skip:
+      slug: Manifest key written by `sp apply` at creation; it cannot be updated.
   solidping_status_page:
     skip:
       checkUids: Seeds the default section at creation; sections are managed with solidping_status_page_section.
       historyDays: Deprecated in favour of historyPeriod (history_period).
-    gaps:
-      maintenancePastDays: Maintenance windows shown on the page.
-      maintenanceUpcomingDays: Maintenance windows shown on the page.
-      settings: Display settings (availability thresholds, ...).
+      settings: Split by section into availability, theme and show_subscriptions (the subscriptions section).
   solidping_status_page_section:
     skip:
       uids: The order of the resources follows the resources list.
-    gaps:
-      autoPublish: Per-resource override of the page auto-publication.
-      settings: Section display settings.
+      settings: Flattened into columns and collapsed_by_default.

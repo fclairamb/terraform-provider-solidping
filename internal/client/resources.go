@@ -183,6 +183,16 @@ func (c *Client) DeleteChannel(ctx context.Context, uid string) error {
 // a write never round-trips them.
 type StatusPageSettings struct {
 	Subscriptions *SubscriptionsSettings `json:"subscriptions,omitempty"`
+	Availability  *AvailabilitySettings  `json:"availability,omitempty"`
+	Theme         map[string]any         `json:"theme,omitempty"`
+}
+
+// AvailabilitySettings are the thresholds of the availability bars; a nil
+// value uses the platform default.
+type AvailabilitySettings struct {
+	ThresholdUp        *float64 `json:"thresholdUp,omitempty"`
+	ThresholdDegraded  *float64 `json:"thresholdDegraded,omitempty"`
+	ExcludeMaintenance *bool    `json:"excludeMaintenance,omitempty"`
 }
 
 // SubscriptionsSettings is the page's visitor-subscription widget (email and
@@ -214,6 +224,8 @@ type StatusPage struct {
 	CustomCSS               *string            `json:"customCss"`
 	CustomDomain            *string            `json:"customDomain"`
 	RefreshIntervalSeconds  int64              `json:"refreshIntervalSeconds"`
+	MaintenancePastDays     int64              `json:"maintenancePastDays"`
+	MaintenanceUpcomingDays int64              `json:"maintenanceUpcomingDays"`
 	Settings                StatusPageSettings `json:"settings"`
 }
 
@@ -257,6 +269,13 @@ type StatusPageSection struct {
 	Slug     string           `json:"slug"`
 	Position int64            `json:"position"`
 	Selector *SectionSelector `json:"selector"`
+	Settings SectionSettings  `json:"settings"`
+}
+
+// SectionSettings are the display settings of a status page section.
+type SectionSettings struct {
+	Columns            int64 `json:"columns"`
+	CollapsedByDefault bool  `json:"collapsedByDefault"`
 }
 
 // ListStatusPageSections lists the sections of a page.
@@ -301,6 +320,7 @@ type StatusPageResource struct {
 	CheckGroupUID     string `json:"checkGroupUid"`
 	PublicName        string `json:"publicName"`
 	Explanation       string `json:"explanation"`
+	AutoPublish       *bool  `json:"autoPublish"`
 	ManagedBySelector bool   `json:"managedBySelector"`
 	Position          int64  `json:"position"`
 }
@@ -355,6 +375,9 @@ type MaintenanceWindow struct {
 	EndAt         string `json:"endAt"`
 	Recurrence    string `json:"recurrence"`
 	RecurrenceEnd string `json:"recurrenceEnd"`
+
+	StatusPageUIDs    []string `json:"statusPageUids"`
+	NotifySubscribers bool     `json:"notifySubscribers"`
 }
 
 // MaintenanceWindowCheck links a window to a check or a check group.
@@ -415,6 +438,7 @@ type CheckGroup struct {
 	Status              string           `json:"status"`
 	MemberStatusCounts  map[string]int64 `json:"memberStatusCounts"`
 	EscalationPolicyUID *string          `json:"escalationPolicyUid"`
+	ParentUID           *string          `json:"parentUid"`
 }
 
 // CreateCheckGroup creates a check group.

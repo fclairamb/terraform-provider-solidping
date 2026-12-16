@@ -46,8 +46,10 @@ resource "solidping_maintenance_window" "weekly_patching" {
 - `check_group_uids` (Set of String) UIDs of the check groups under maintenance.
 - `check_uids` (Set of String) UIDs of the checks under maintenance.
 - `description` (String) Details about the maintenance.
+- `notify_subscribers` (Boolean) Mail the subscribers of `status_page_uids` once, when the window is published. Pages added later are not notified, and changing the dates does not notify again. Defaults to `false`.
 - `recurrence` (String) `none` (the default), `daily`, `weekly` or `monthly`.
 - `recurrence_end` (String) When a recurring window stops repeating, as an RFC 3339 timestamp.
+- `status_page_uids` (Set of String) UIDs of the status pages the window is published on: its title, description and schedule become public there. Omitted: internal only.
 
 ### Read-Only
 

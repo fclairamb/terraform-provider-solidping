@@ -6,12 +6,15 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/objectvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -41,6 +44,7 @@ type sectionResourceModel struct {
 	CheckGroupUID types.String `tfsdk:"check_group_uid"`
 	PublicName    types.String `tfsdk:"public_name"`
 	Explanation   types.String `tfsdk:"explanation"`
+	AutoPublish   types.Bool   `tfsdk:"auto_publish"`
 }
 
 // key identifies the target of a section resource.
@@ -60,6 +64,9 @@ type statusPageSectionModel struct {
 	Position      types.Int64            `tfsdk:"position"`
 	Selector      *sectionSelectorModel  `tfsdk:"selector"`
 	Resources     []sectionResourceModel `tfsdk:"resources"`
+
+	Columns            types.Int64 `tfsdk:"columns"`
+	CollapsedByDefault types.Bool  `tfsdk:"collapsed_by_default"`
 }
 
 func newStatusPageSectionResource() resource.Resource { return &statusPageSectionResource{} }
@@ -150,13 +157,45 @@ func (r *statusPageSectionResource) Schema(_ context.Context, _ resource.SchemaR
 							Optional:            true,
 							MarkdownDescription: "Short text shown with the component.",
 						},
+						"auto_publish": schema.BoolAttribute{
+							Optional: true,
+							MarkdownDescription: "Override of the page's `auto_publish` for the incidents of this " +
+								"component: `true` or `false`. Omitted: the page setting applies.",
+						},
 					},
 				},
 				Validators: []validator.List{
 					uniqueKnownValues(),
 				},
 			},
+			"columns": schema.Int64Attribute{
+				Optional: true,
+				Computed: true,
+				MarkdownDescription: "Number of columns the public page lays the components out in: `1`, `2` or `3` " +
+					"(phones always show one). Defaults to `1`.",
+				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+				Validators:    []validator.Int64{int64validator.Between(1, 3)},
+			},
+			"collapsed_by_default": schema.BoolAttribute{
+				Optional: true,
+				Computed: true,
+				MarkdownDescription: "Start the section closed on the public page, unless one of its components is " +
+					"not operational. Defaults to `false`.",
+				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+			},
 		},
+	}
+}
+
+// putSectionSettings adds the display settings the configuration sets. A key left out is left
+// unchanged by the API.
+func putSectionSettings(body client.Payload, config *statusPageSectionModel) {
+	settings := client.Payload{}
+	putInt(settings, "columns", config.Columns)
+	putBool(settings, "collapsedByDefault", config.CollapsedByDefault)
+
+	if len(settings) > 0 {
+		body["settings"] = settings
 	}
 }
 
@@ -198,12 +237,19 @@ func resourcePayload(res *sectionResourceModel, create bool) client.Payload {
 		putString(body, "checkGroupUid", res.CheckGroupUID)
 		putString(body, "publicName", res.PublicName)
 		putString(body, "explanation", res.Explanation)
+		putBool(body, "autoPublish", res.AutoPublish)
 
 		return body
 	}
 
 	body["publicName"] = stringOrEmpty(res.PublicName)
 	body["explanation"] = stringOrEmpty(res.Explanation)
+
+	// Three-state: an explicit null puts the component back on the page setting.
+	body["autoPublish"] = nil
+	if !res.AutoPublish.IsNull() && !res.AutoPublish.IsUnknown() {
+		body["autoPublish"] = res.AutoPublish.ValueBool()
+	}
 
 	return body
 }
@@ -276,7 +322,8 @@ func (r *statusPageSectionResource) syncResources(
 
 		order = append(order, existing.UID)
 
-		if existing.PublicName != stringOrEmpty(want.PublicName) || existing.Explanation != stringOrEmpty(want.Explanation) {
+		if existing.PublicName != stringOrEmpty(want.PublicName) || existing.Explanation != stringOrEmpty(want.Explanation) ||
+			!types.BoolPointerValue(existing.AutoPublish).Equal(want.AutoPublish) {
 			err := r.api.UpdateStatusPageResource(ctx, pageUID, sectionUID, existing.UID, resourcePayload(want, false))
 			if err != nil {
 				return err
@@ -309,6 +356,8 @@ func (m *statusPageSectionModel) apply(ctx context.Context, section *client.Stat
 	m.Name = types.StringValue(section.Name)
 	m.Slug = types.StringValue(section.Slug)
 	m.Position = types.Int64Value(section.Position)
+	m.Columns = types.Int64Value(section.Settings.Columns)
+	m.CollapsedByDefault = types.BoolValue(section.Settings.CollapsedByDefault)
 
 	if section.Selector == nil {
 		m.Selector = nil
@@ -377,6 +426,7 @@ func (m *statusPageSectionModel) applyResources(resources []client.StatusPageRes
 
 		item.PublicName = optionalString(res.PublicName, item.PublicName)
 		item.Explanation = optionalString(res.Explanation, item.Explanation)
+		item.AutoPublish = types.BoolPointerValue(res.AutoPublish)
 
 		out = append(out, item)
 	}
@@ -398,6 +448,7 @@ func (r *statusPageSectionResource) Create(ctx context.Context, req resource.Cre
 
 	putString(body, "slug", plan.Slug)
 	putInt(body, "position", plan.Position)
+	putSectionSettings(body, &plan)
 
 	if plan.Selector != nil {
 		body["selector"] = selectorPayload(ctx, plan.Selector, &resp.Diagnostics)
@@ -475,6 +526,7 @@ func (r *statusPageSectionResource) Update(ctx context.Context, req resource.Upd
 
 	putString(body, "slug", plan.Slug)
 	putInt(body, "position", plan.Position)
+	putSectionSettings(body, &plan)
 
 	// Three-state on the API: an object replaces the rule, null clears it.
 	if plan.Selector != nil || state.Selector != nil {

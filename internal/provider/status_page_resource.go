@@ -5,6 +5,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
@@ -50,6 +51,8 @@ type statusPageModel struct {
 	CustomCSS               types.String `tfsdk:"custom_css"`
 	CustomDomain            types.String `tfsdk:"custom_domain"`
 	RefreshIntervalSeconds  types.Int64  `tfsdk:"refresh_interval_seconds"`
+
+	statusPageDisplayModel
 }
 
 func newStatusPageResource() resource.Resource { return &statusPageResource{} }
@@ -175,6 +178,10 @@ func (r *statusPageResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			},
 		},
 	}
+
+	for name, attribute := range statusPageDisplayAttributes() {
+		resp.Schema.Attributes[name] = attribute
+	}
 }
 
 func (r *statusPageResource) Configure(
@@ -187,7 +194,9 @@ func (r *statusPageResource) Configure(
 // configuration: `refresh_interval_seconds` is only ever sent when the user
 // explicitly set it, so that omitted means "leave the server default" and the
 // field is not pushed to pre-0.69 servers that would ignore it.
-func (r *statusPageResource) payload(plan, state, config *statusPageModel) client.Payload {
+func (r *statusPageResource) payload(
+	ctx context.Context, plan, state, config *statusPageModel, diags *diag.Diagnostics,
+) client.Payload {
 	body := client.Payload{"name": plan.Name.ValueString()}
 
 	putString(body, "slug", plan.Slug)
@@ -208,6 +217,13 @@ func (r *statusPageResource) payload(plan, state, config *statusPageModel) clien
 	if config != nil && !config.RefreshIntervalSeconds.IsNull() && !config.RefreshIntervalSeconds.IsUnknown() {
 		body["refreshIntervalSeconds"] = config.RefreshIntervalSeconds.ValueInt64()
 	}
+
+	var stateDisplay *statusPageDisplayModel
+	if state != nil {
+		stateDisplay = &state.statusPageDisplayModel
+	}
+
+	putDisplaySettings(ctx, body, &config.statusPageDisplayModel, stateDisplay, diags)
 
 	if state == nil {
 		putString(body, "description", plan.Description)
@@ -253,7 +269,7 @@ func putSubscriptionsSettings(body client.Payload, showSubscriptions types.Bool)
 	}
 }
 
-func (m *statusPageModel) apply(page *client.StatusPage) {
+func (m *statusPageModel) apply(ctx context.Context, page *client.StatusPage, diags *diag.Diagnostics) {
 	m.ID = types.StringValue(page.UID)
 	m.Name = types.StringValue(page.Name)
 	m.Slug = types.StringValue(page.Slug)
@@ -275,6 +291,7 @@ func (m *statusPageModel) apply(page *client.StatusPage) {
 	m.CustomCSS = optionalString(deref(page.CustomCSS), m.CustomCSS)
 	m.CustomDomain = optionalString(deref(page.CustomDomain), m.CustomDomain)
 	m.RefreshIntervalSeconds = types.Int64Value(page.RefreshIntervalSeconds)
+	m.applyDisplay(ctx, page, diags)
 }
 
 func (r *statusPageResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -286,7 +303,7 @@ func (r *statusPageResource) Create(ctx context.Context, req resource.CreateRequ
 		return
 	}
 
-	page, err := r.api.CreateStatusPage(ctx, r.payload(&plan, nil, &plan))
+	page, err := r.api.CreateStatusPage(ctx, r.payload(ctx, &plan, nil, &plan, &resp.Diagnostics))
 	if err != nil {
 		addAPIError(&resp.Diagnostics, "create the status page", err)
 
@@ -295,7 +312,7 @@ func (r *statusPageResource) Create(ctx context.Context, req resource.CreateRequ
 
 	wantEnabled := plan.Enabled
 
-	plan.apply(page)
+	plan.apply(ctx, page, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 
 	r.removeSeededSections(ctx, page.UID, resp)
@@ -309,7 +326,7 @@ func (r *statusPageResource) Create(ctx context.Context, req resource.CreateRequ
 			return
 		}
 
-		plan.apply(page)
+		plan.apply(ctx, page, &resp.Diagnostics)
 		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 	}
 }
@@ -355,7 +372,7 @@ func (r *statusPageResource) Read(ctx context.Context, req resource.ReadRequest,
 		return
 	}
 
-	state.apply(page)
+	state.apply(ctx, page, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -370,14 +387,14 @@ func (r *statusPageResource) Update(ctx context.Context, req resource.UpdateRequ
 		return
 	}
 
-	page, err := r.api.UpdateStatusPage(ctx, state.ID.ValueString(), r.payload(&plan, &state, &config))
+	page, err := r.api.UpdateStatusPage(ctx, state.ID.ValueString(), r.payload(ctx, &plan, &state, &config, &resp.Diagnostics))
 	if err != nil {
 		addAPIError(&resp.Diagnostics, "update the status page", err)
 
 		return
 	}
 
-	plan.apply(page)
+	plan.apply(ctx, page, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 

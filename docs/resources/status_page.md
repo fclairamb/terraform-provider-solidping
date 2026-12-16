@@ -49,6 +49,7 @@ variable "status_page_password" {
 - `auto_publish` (Boolean) Publish incidents affecting the page's resources automatically. Defaults to `true`.
 - `auto_publish_delay_seconds` (Number) Delay before an incident becomes public, in seconds (0 to 86400, default 60). An incident that resolves within this delay is never published.
 - `auto_resolve` (String) What an auto-published incident does when it resolves: `always`, `if_untouched` (the default) or `never`.
+- `availability` (Attributes) Thresholds of the availability bars. Each omitted value uses the platform default. Omitted: all defaults. (see [below for nested schema](#nestedatt--availability))
 - `custom_css` (String) Custom stylesheet injected in the public page (64 KB maximum, no `@import`).
 - `custom_domain` (String) Hostname the page is served on, e.g. `status.acme.com`. The domain still has to be verified (DNS) in SolidPing.
 - `description` (String) Text shown under the title.
@@ -57,6 +58,8 @@ variable "status_page_password" {
 - `history_period` (String) History window: `24h`, `7d`, `30d` or `90d` (the default).
 - `is_default` (Boolean) Whether this is the default status page of the organization.
 - `language` (String) Language of the page (e.g. `en`, `fr`).
+- `maintenance_past_days` (Number) How many days back the page lists a published maintenance window that ended. `0` to `90`; `0` hides the block. Defaults to `7`.
+- `maintenance_upcoming_days` (Number) How many days ahead the page lists a published maintenance window that has not started. `0` to `90`; `0` hides the block. Defaults to `7`.
 - `password` (String, Sensitive) Unlock password, required when `visibility` is `password` (6 characters minimum). Never read back from the server.
 - `publish_degraded` (Boolean) Also publish degraded incidents automatically. Defaults to `false`.
 - `refresh_interval_seconds` (Number) How often the public page refreshes itself, in seconds: `0` (off), `15`, `30` (the default), `60` or `300`. Requires SolidPing 0.69 or later.
@@ -64,11 +67,21 @@ variable "status_page_password" {
 - `show_response_time` (Boolean) Show the response-time charts. Defaults to `true`.
 - `show_subscriptions` (Boolean) Show the subscription widget (email and RSS/Atom) on the public page. Defaults to `true`.
 - `slug` (String) URL-friendly identifier, unique in the organization. Derived from `name` when omitted.
+- `theme` (String) Theme of the public page, as a JSON object (`jsonencode({...})`): `radius` (corner radius in px, 0 to 24) and the color tokens of the `light` and `dark` modes. See the `ThemeSettings` schema of the API reference. Omitted: the default theme.
 - `visibility` (String) `public` (world-readable, the default), `private` (hidden) or `password` (unlocked with `password`).
 
 ### Read-Only
 
 - `id` (String) UID of the status page.
+
+<a id="nestedatt--availability"></a>
+### Nested Schema for `availability`
+
+Optional:
+
+- `exclude_maintenance` (Boolean) Leave the probes recorded during a maintenance window out of the bars and percentages. Default `true`.
+- `threshold_degraded` (Number) A bucket at or above this percentage, below `threshold_up`, renders degraded (amber); below it renders down. Default `99.0`.
+- `threshold_up` (Number) A bucket at or above this percentage renders up (green). Default `99.9`.
 
 ## Import
 

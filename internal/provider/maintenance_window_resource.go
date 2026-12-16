@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -38,6 +39,9 @@ type maintenanceWindowModel struct {
 	RecurrenceEnd  timetypes.RFC3339 `tfsdk:"recurrence_end"`
 	CheckUIDs      types.Set         `tfsdk:"check_uids"`
 	CheckGroupUIDs types.Set         `tfsdk:"check_group_uids"`
+
+	StatusPageUIDs    types.Set  `tfsdk:"status_page_uids"`
+	NotifySubscribers types.Bool `tfsdk:"notify_subscribers"`
 }
 
 func newMaintenanceWindowResource() resource.Resource { return &maintenanceWindowResource{} }
@@ -100,6 +104,19 @@ func (r *maintenanceWindowResource) Schema(_ context.Context, _ resource.SchemaR
 				Optional:            true,
 				MarkdownDescription: "UIDs of the check groups under maintenance.",
 			},
+			"status_page_uids": schema.SetAttribute{
+				ElementType: types.StringType,
+				Optional:    true,
+				MarkdownDescription: "UIDs of the status pages the window is published on: its title, description " +
+					"and schedule become public there. Omitted: internal only.",
+			},
+			"notify_subscribers": schema.BoolAttribute{
+				Optional: true,
+				Computed: true,
+				MarkdownDescription: "Mail the subscribers of `status_page_uids` once, when the window is published. " +
+					"Pages added later are not notified, and changing the dates does not notify again. Defaults to `false`.",
+				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+			},
 		},
 	}
 }
@@ -110,7 +127,9 @@ func (r *maintenanceWindowResource) Configure(
 	r.api = configureClient(req.ProviderData, &resp.Diagnostics)
 }
 
-func (r *maintenanceWindowResource) payload(plan *maintenanceWindowModel, update bool) client.Payload {
+func (r *maintenanceWindowResource) payload(
+	ctx context.Context, plan *maintenanceWindowModel, update bool, diags *diag.Diagnostics,
+) client.Payload {
 	body := client.Payload{
 		"title":      plan.Title.ValueString(),
 		"startAt":    plan.StartAt.ValueString(),
@@ -119,6 +138,12 @@ func (r *maintenanceWindowResource) payload(plan *maintenanceWindowModel, update
 	}
 
 	putString(body, "description", plan.Description)
+	putBool(body, "notifySubscribers", plan.NotifySubscribers)
+
+	// The pages are replaced as a whole: an empty list unpublishes the window.
+	if update || !plan.StatusPageUIDs.IsNull() {
+		body["statusPageUids"] = stringSet(ctx, plan.StatusPageUIDs, diags)
+	}
 
 	if !plan.RecurrenceEnd.IsNull() && !plan.RecurrenceEnd.IsUnknown() {
 		body["recurrenceEnd"] = plan.RecurrenceEnd.ValueString()
@@ -185,7 +210,7 @@ func rfc3339OrNull(value string, prior timetypes.RFC3339) timetypes.RFC3339 {
 	return timetypes.NewRFC3339ValueMust(value)
 }
 
-func (m *maintenanceWindowModel) apply(window *client.MaintenanceWindow) {
+func (m *maintenanceWindowModel) apply(ctx context.Context, window *client.MaintenanceWindow, diags *diag.Diagnostics) {
 	m.ID = types.StringValue(window.UID)
 	m.Title = types.StringValue(window.Title)
 	m.Description = optionalString(window.Description, m.Description)
@@ -193,6 +218,8 @@ func (m *maintenanceWindowModel) apply(window *client.MaintenanceWindow) {
 	m.EndAt = rfc3339OrNull(window.EndAt, m.EndAt)
 	m.Recurrence = types.StringValue(window.Recurrence)
 	m.RecurrenceEnd = rfc3339OrNull(window.RecurrenceEnd, m.RecurrenceEnd)
+	m.StatusPageUIDs = uidSet(ctx, window.StatusPageUIDs, m.StatusPageUIDs, diags)
+	m.NotifySubscribers = types.BoolValue(window.NotifySubscribers)
 }
 
 func uidSet(ctx context.Context, uids []string, prior types.Set, diags *diag.Diagnostics) types.Set {
@@ -219,14 +246,14 @@ func (r *maintenanceWindowResource) Create(ctx context.Context, req resource.Cre
 		return
 	}
 
-	window, err := r.api.CreateMaintenanceWindow(ctx, r.payload(&plan, false))
+	window, err := r.api.CreateMaintenanceWindow(ctx, r.payload(ctx, &plan, false, &resp.Diagnostics))
 	if err != nil {
 		addAPIError(&resp.Diagnostics, "create the maintenance window", err)
 
 		return
 	}
 
-	plan.apply(window)
+	plan.apply(ctx, window, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 
 	// The checks are attached with a second call: the state is already saved,
@@ -275,7 +302,7 @@ func (r *maintenanceWindowResource) Read(ctx context.Context, req resource.ReadR
 		}
 	}
 
-	state.apply(window)
+	state.apply(ctx, window, &resp.Diagnostics)
 	state.CheckUIDs = uidSet(ctx, checks, state.CheckUIDs, &resp.Diagnostics)
 	state.CheckGroupUIDs = uidSet(ctx, groups, state.CheckGroupUIDs, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
@@ -291,7 +318,7 @@ func (r *maintenanceWindowResource) Update(ctx context.Context, req resource.Upd
 		return
 	}
 
-	window, err := r.api.UpdateMaintenanceWindow(ctx, state.ID.ValueString(), r.payload(&plan, true))
+	window, err := r.api.UpdateMaintenanceWindow(ctx, state.ID.ValueString(), r.payload(ctx, &plan, true, &resp.Diagnostics))
 	if err != nil {
 		addAPIError(&resp.Diagnostics, "update the maintenance window", err)
 
@@ -306,7 +333,7 @@ func (r *maintenanceWindowResource) Update(ctx context.Context, req resource.Upd
 		}
 	}
 
-	plan.apply(window)
+	plan.apply(ctx, window, &resp.Diagnostics)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 

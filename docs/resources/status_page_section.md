@@ -55,6 +55,8 @@ resource "solidping_status_page_section" "web" {
 
 ### Optional
 
+- `collapsed_by_default` (Boolean) Start the section closed on the public page, unless one of its components is not operational. Defaults to `false`.
+- `columns` (Number) Number of columns the public page lays the components out in: `1`, `2` or `3` (phones always show one). Defaults to `1`.
 - `position` (Number) Position of the section in the page (0 is the top). Appended after the existing sections when omitted.
 - `resources` (Attributes List) Components shown in the section, in display order. Each one targets a check (`check_uid`) or a check group (`check_group_uid`), shown as one aggregated component. (see [below for nested schema](#nestedatt--resources))
 - `selector` (Attributes) Dynamic membership rule. Exactly one of `all`, `labels` and `check_group_uid` must be set. Conflicts with `resources`. (see [below for nested schema](#nestedatt--selector))
@@ -69,6 +71,7 @@ resource "solidping_status_page_section" "web" {
 
 Optional:
 
+- `auto_publish` (Boolean) Override of the page's `auto_publish` for the incidents of this component: `true` or `false`. Omitted: the page setting applies.
 - `check_group_uid` (String) UID of the check group to show.
 - `check_uid` (String) UID of the check to show.
 - `explanation` (String) Short text shown with the component.
