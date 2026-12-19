@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0](https://github.com/fclairamb/terraform-provider-solidping/compare/v0.2.0...v0.3.0) (2026-12-16)
+
+
+### Features
+
+* add show_subscriptions to solidping_status_page ([#24](https://github.com/fclairamb/terraform-provider-solidping/issues/24)) ([42541e8](https://github.com/fclairamb/terraform-provider-solidping/commit/42541e86a94d5b02c28a2a84adaa80bd824ebe83))
+* **catalog:** severities, teams, event feeds, organization parameters and private regions ([#43](https://github.com/fclairamb/terraform-provider-solidping/issues/43)) ([d8ae337](https://github.com/fclairamb/terraform-provider-solidping/commit/d8ae33760ed15084a4b18640a7c5293ffbc93a25))
+* **check:** check-to-channel notification routing ([#39](https://github.com/fclairamb/terraform-provider-solidping/issues/39)) ([21cb96e](https://github.com/fclairamb/terraform-provider-solidping/commit/21cb96e5fabadc68ce1eb72c9a97e67ac5453e71))
+* **oncall:** escalation policies, on-call schedules and overrides ([#42](https://github.com/fclairamb/terraform-provider-solidping/issues/42)) ([6d17921](https://github.com/fclairamb/terraform-provider-solidping/commit/6d17921d232341bd30419be63a2203323aa17f16))
+* **slo:** SLO and report schedules ([#41](https://github.com/fclairamb/terraform-provider-solidping/issues/41)) ([4ec4360](https://github.com/fclairamb/terraform-provider-solidping/commit/4ec43602f3e40fddca7a7a2ed546d66d8af12be0))
+* **status:** status update resource ([#40](https://github.com/fclairamb/terraform-provider-solidping/issues/40)) ([ae125a4](https://github.com/fclairamb/terraform-provider-solidping/commit/ae125a4eea377140c4cc2641252d4e5e1c47a6ad))
+
+
+### Bug Fixes
+
+* don't report unknown-only list elements as duplicate status page resources ([#23](https://github.com/fclairamb/terraform-provider-solidping/issues/23)) ([50c0767](https://github.com/fclairamb/terraform-provider-solidping/commit/50c07676dfc504c7580d00eb1e65e641daa6b532))
+* **status-page:** add refresh_interval_seconds ([#36](https://github.com/fclairamb/terraform-provider-solidping/issues/36)) ([2fc952c](https://github.com/fclairamb/terraform-provider-solidping/commit/2fc952cfabd20178caedffe94221cbd82dac4151))
+
 ## [0.2.0](https://github.com/fclairamb/terraform-provider-solidping/compare/v0.1.0...v0.2.0) (2026-12-05)
 
 
