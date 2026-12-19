@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"regexp"
 	"testing"
@@ -518,6 +519,101 @@ resource "solidping_on_call_schedule_override" "bad" {
 			{
 				// The last step must be valid: the destroy plan replays it.
 				Config: testAccProviderConfig,
+			},
+		},
+	})
+}
+
+// TestAccOnCallScheduleResource_icalFeed enables the iCal feed, rotates it and turns it off.
+func TestAccOnCallScheduleResource_icalFeed(t *testing.T) {
+	suffix := acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	name := "solidping_on_call_schedule.test"
+	// The server answers 500 for the feed of an empty roster: give it one user.
+	userUID := testAccUserUID(t)
+
+	var firstURL string
+
+	config := func(feed string) string {
+		return testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_on_call_schedule" "test" {
+  name          = "TF acc ical %[1]s"
+  timezone      = "UTC"
+  rotation_type = "daily"
+  handoff_time  = "09:00"
+  start_at      = "2027-01-04T09:00:00Z"
+  user_uids     = ["%[3]s"]
+  %[2]s
+}
+`, suffix, feed, userUID)
+	}
+
+	// feedServes checks whether the current URL (or the first one) answers 200.
+	feedServes := func(first, served bool) resource.TestCheckFunc {
+		return func(s *terraform.State) error {
+			url := s.RootModule().Resources[name].Primary.Attributes["ical_feed_url"]
+			if first {
+				url = firstURL
+			}
+
+			resp, err := http.Get(url) //nolint:gosec,noctx // URL of the test server
+			if err != nil {
+				return err
+			}
+
+			_ = resp.Body.Close()
+
+			if (resp.StatusCode == http.StatusOK) != served {
+				return fmt.Errorf("GET %s: status %d, served should be %v", url, resp.StatusCode, served)
+			}
+
+			return nil
+		}
+	}
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: config(""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "ical_enabled", "false"),
+					resource.TestCheckNoResourceAttr(name, "ical_feed_url"),
+				),
+			},
+			{
+				Config: config(`ical_enabled = true`),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "ical_enabled", "true"),
+					resource.TestMatchResourceAttr(name, "ical_feed_url", regexp.MustCompile(`/feed\.ics$`)),
+					feedServes(false, true),
+					func(s *terraform.State) error {
+						firstURL = s.RootModule().Resources[name].Primary.Attributes["ical_feed_url"]
+
+						return nil
+					},
+				),
+			},
+			{
+				Config: config("ical_enabled = true\n  ical_rotation = \"1\""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					func(s *terraform.State) error {
+						if s.RootModule().Resources[name].Primary.Attributes["ical_feed_url"] == firstURL {
+							return fmt.Errorf("rotating should change the feed URL")
+						}
+
+						return nil
+					},
+					feedServes(false, true),
+					feedServes(true, false),
+				),
+			},
+			{
+				Config: config(`ical_enabled = false`),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "ical_enabled", "false"),
+					resource.TestCheckNoResourceAttr(name, "ical_feed_url"),
+				),
 			},
 		},
 	})

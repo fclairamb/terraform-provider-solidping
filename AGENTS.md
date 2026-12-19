@@ -16,6 +16,7 @@ Framework. Spec and API audit: `specs/done/2026/11/2026-11-21-04-terraform-provi
 |---|---|
 | `make build` / `make lint` / `make test` | Compile, golangci-lint, unit tests |
 | `make testacc` | Acceptance tests against a real server (README, "Developing") |
+| `make api` / `make coverage` | Download the spec of `SOLIDPING_VERSION` / show the API coverage and its known gaps |
 | `make docs` | Regenerate `docs/` after any schema or example change (CI fails when stale) |
 
 ## Rules
@@ -31,6 +32,10 @@ Framework. Spec and API audit: `specs/done/2026/11/2026-11-21-04-terraform-provi
   and `mergeSecrets` in `helpers.go` before touching either.
 - A behaviour that depends on the server version is documented in the attribute description and
   its test step is guarded with `serverAtLeast`.
+- API coverage: `api/coverage.yaml` classifies every operation of `api/openapi.yaml` (the spec of
+  `SOLIDPING_VERSION`, bumped by Renovate) as covered, gap or skipped, and maps the request fields
+  of covered operations to attributes. `TestAPICoverage` fails on anything unclassified. A new
+  resource or attribute moves its operations or fields out of `gaps` in the same PR.
 - Never name a real company in code, tests, examples or docs: use `acme` (`acme.com`,
   `alice@acme.com`).
 - Never commit a token or a key. CI secrets: `GPG_PRIVATE_KEY`, `PASSPHRASE` (release only).

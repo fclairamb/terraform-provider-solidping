@@ -5,7 +5,7 @@ subcategory: ""
 description: |-
   An on-call schedule: a rotation over an ordered list of users, handing off every day or every week.
   The users are referenced by uid (the rotation follows the order of user_uids); the empty list clears the roster. The rotation type replaces the schedule when changed: SolidPing cannot switch a weekly schedule to daily in place.
-  -> The iCal feed of a schedule (its secret is shown once and rotating it is an operational action) is deliberately not managed by Terraform; ical_enabled is reported for information only.
+  The iCal feed URL embeds a secret the server shows once, when the feed is enabled or rotated: it lives in the state. After an import of a schedule whose feed is on, ical_feed_url is empty: change ical_rotation to get a new URL.
 ---
 
 # solidping_on_call_schedule (Resource)
@@ -14,7 +14,7 @@ An on-call schedule: a rotation over an ordered list of users, handing off every
 
 The users are referenced by uid (the rotation follows the order of `user_uids`); the empty list clears the roster. The rotation type replaces the schedule when changed: SolidPing cannot switch a weekly schedule to daily in place.
 
--> The iCal feed of a schedule (its secret is shown once and rotating it is an operational action) is deliberately not managed by Terraform; `ical_enabled` is reported for information only.
+The iCal feed URL embeds a secret the server shows once, when the feed is enabled or rotated: it lives in the state. After an import of a schedule whose feed is on, `ical_feed_url` is empty: change `ical_rotation` to get a new URL.
 
 ## Example Usage
 
@@ -31,6 +31,15 @@ resource "solidping_on_call_schedule" "core" {
     "0190f3a2-8d2e-7f4c-8b66-3a5a9b2c7d8e", # alice
     "0190f3a2-9e3f-8a5d-9c77-4b6b0c3d8e9f", # bob
   ]
+
+  # Publish the rotation as a calendar feed; change ical_rotation to revoke the URL.
+  ical_enabled  = true
+  ical_rotation = "2027-01"
+}
+
+output "core_rotation_calendar" {
+  value     = solidping_on_call_schedule.core.ical_feed_url
+  sensitive = true
 }
 ```
 
@@ -49,11 +58,13 @@ resource "solidping_on_call_schedule" "core" {
 
 - `description` (String) What the schedule rotates for. Removing it clears the description.
 - `handoff_weekday` (Number) Day of the weekly handoff, 0 = Monday to 6 = Sunday. Only for `weekly`. Once set it cannot be cleared by the API: omitting it keeps the server value.
+- `ical_enabled` (Boolean) Publish the schedule as an iCal feed calendars can subscribe to. Turning it off makes the URL answer `410`. Omitted: the feed stays as it is.
+- `ical_rotation` (String) Any value: changing it while the feed is on gives the feed a new URL and revokes the old one.
 - `user_uids` (List of String) UIDs of the on-call users, in rotation order. Every uid must be an active member of the organization.
 
 ### Read-Only
 
-- `ical_enabled` (Boolean) Whether the iCal feed of the schedule is enabled (read-only).
+- `ical_feed_url` (String, Sensitive) URL of the iCal feed while it is on. Anyone with it can read the schedule.
 - `id` (String) UID of the schedule.
 
 ## Import

@@ -345,8 +345,9 @@ data "solidping_check_group" "by_slug" {
 	})
 }
 
-// Deleting a populated group succeeds and leaves member checks pointing at
-// the deleted UID (server behavior pinned by this test; probed on 0.60.0 and 0.61.0).
+// Deleting a populated group succeeds. Before SolidPing 0.70 it leaves member
+// checks pointing at the deleted UID (probed on 0.60.0 and 0.61.0); from 0.70
+// the server expels them from the group.
 // The group is deleted through the raw API: removing it via Terraform would
 // instead update the member check, whose payload clears the reference.
 func TestAccCheckGroupResource_danglingMemberCheck(t *testing.T) {
@@ -386,6 +387,15 @@ resource "solidping_check" "member" {
 						check, err := testAccClient().GetCheck(context.Background(), s.RootModule().Resources["solidping_check.member"].Primary.ID)
 						if err != nil {
 							return err
+						}
+
+						// SolidPing 0.70 expels the checks of a deleted group (solidping#1521).
+						if serverAtLeast(0, 70) {
+							if check.CheckGroupUID != nil && *check.CheckGroupUID != "" {
+								return fmt.Errorf("member check still references the deleted group %s", *check.CheckGroupUID)
+							}
+
+							return nil
 						}
 
 						if check.CheckGroupUID == nil || *check.CheckGroupUID != groupUID {

@@ -50,6 +50,7 @@ resource "solidping_check" "status" {
 
 - `description` (String) Text describing the group's purpose.
 - `escalation_policy_uid` (String) UID of the escalation policy member checks inherit when they have no policy of their own.
+- `parent_uid` (String) UID of the parent group, for a nested group (up to 3 levels). Anything that targets a group (filters, maintenance windows, status page sections, escalation policy inheritance) covers its sub-groups too. Omitted: a top-level group. Changing it moves the group with its sub-groups.
 - `slug` (String) URL-friendly identifier, unique in the organization. Derived from `name` when omitted.
 - `sort_order` (Number) Position of the group in the UI. Defaults to 0. The SolidPing API cannot update a group's sort
 order (server bug in <=0.61.0), so changing it replaces the group: the old group is deleted and

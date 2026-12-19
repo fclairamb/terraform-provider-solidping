@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -43,6 +44,8 @@ type onCallScheduleModel struct {
 	StartAt        timetypes.RFC3339 `tfsdk:"start_at"`
 	UserUIDs       types.List        `tfsdk:"user_uids"`
 	ICalEnabled    types.Bool        `tfsdk:"ical_enabled"`
+	ICalRotation   types.String      `tfsdk:"ical_rotation"`
+	ICalFeedURL    types.String      `tfsdk:"ical_feed_url"`
 }
 
 func newOnCallScheduleResource() resource.Resource { return &onCallScheduleResource{} }
@@ -60,8 +63,9 @@ func (r *onCallScheduleResource) Schema(_ context.Context, _ resource.SchemaRequ
 			"The users are referenced by uid (the rotation follows the order of `user_uids`); the empty list " +
 			"clears the roster. The rotation type replaces the schedule when changed: SolidPing cannot switch " +
 			"a weekly schedule to daily in place.\n\n" +
-			"-> The iCal feed of a schedule (its secret is shown once and rotating it is an operational action) " +
-			"is deliberately not managed by Terraform; `ical_enabled` is reported for information only.",
+			"The iCal feed URL embeds a secret the server shows once, when the feed is enabled or rotated: it " +
+			"lives in the state. After an import of a schedule whose feed is on, `ical_feed_url` is empty: " +
+			"change `ical_rotation` to get a new URL.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:            true,
@@ -113,8 +117,22 @@ func (r *onCallScheduleResource) Schema(_ context.Context, _ resource.SchemaRequ
 				PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
 			},
 			"ical_enabled": schema.BoolAttribute{
+				Optional: true,
+				Computed: true,
+				MarkdownDescription: "Publish the schedule as an iCal feed calendars can subscribe to. Turning it " +
+					"off makes the URL answer `410`. Omitted: the feed stays as it is.",
+				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+			},
+			"ical_rotation": schema.StringAttribute{
+				Optional: true,
+				MarkdownDescription: "Any value: changing it while the feed is on gives the feed a new URL and " +
+					"revokes the old one.",
+			},
+			"ical_feed_url": schema.StringAttribute{
 				Computed:            true,
-				MarkdownDescription: "Whether the iCal feed of the schedule is enabled (read-only).",
+				Sensitive:           true,
+				MarkdownDescription: "URL of the iCal feed while it is on. Anyone with it can read the schedule.",
+				PlanModifiers:       []planmodifier.String{icalFeedURLModifier{}},
 			},
 		},
 	}
@@ -217,6 +235,10 @@ func (m *onCallScheduleModel) apply(ctx context.Context, schedule *client.OnCall
 	m.UserUIDs = applyUserUIDs(ctx, schedule.UserUIDs, diags)
 	m.ICalEnabled = types.BoolValue(schedule.ICalEnabled)
 
+	if !schedule.ICalEnabled {
+		m.ICalFeedURL = types.StringNull()
+	}
+
 	if schedule.HandoffWeekday == nil {
 		m.HandoffWeekday = types.Int64Null()
 	} else {
@@ -240,7 +262,13 @@ func (r *onCallScheduleResource) Create(ctx context.Context, req resource.Create
 		return
 	}
 
+	enabled := plan.ICalEnabled
+
 	plan.apply(ctx, schedule, &resp.Diagnostics)
+	plan.ICalEnabled = enabled
+	r.syncICalFeed(ctx, &plan, nil, &resp.Diagnostics)
+
+	// The schedule exists even when the feed failed: keep it in the state.
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -287,7 +315,16 @@ func (r *onCallScheduleResource) Update(ctx context.Context, req resource.Update
 		return
 	}
 
+	enabled := plan.ICalEnabled
+
 	plan.apply(ctx, schedule, &resp.Diagnostics)
+	plan.ICalEnabled = enabled
+	r.syncICalFeed(ctx, &plan, &state, &resp.Diagnostics)
+
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 

@@ -30,6 +30,7 @@ type checkGroupModel struct {
 	Description         types.String `tfsdk:"description"`
 	SortOrder           types.Int64  `tfsdk:"sort_order"`
 	EscalationPolicyUID types.String `tfsdk:"escalation_policy_uid"`
+	ParentUID           types.String `tfsdk:"parent_uid"`
 }
 
 func newCheckGroupResource() resource.Resource { return &checkGroupResource{} }
@@ -84,6 +85,13 @@ func (r *checkGroupResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Optional:            true,
 				MarkdownDescription: "UID of the escalation policy member checks inherit when they have no policy of their own.",
 			},
+			"parent_uid": schema.StringAttribute{
+				Optional: true,
+				MarkdownDescription: "UID of the parent group, for a nested group (up to 3 levels). Anything that targets " +
+					"a group (filters, maintenance windows, status page sections, escalation policy inheritance) " +
+					"covers its sub-groups too. Omitted: a top-level group. Changing it moves the group with its " +
+					"sub-groups.",
+			},
 		},
 	}
 }
@@ -106,6 +114,7 @@ func (r *checkGroupResource) payload(plan, state *checkGroupModel) client.Payloa
 		putString(body, "description", plan.Description)
 		putInt(body, "sortOrder", plan.SortOrder)
 		putString(body, "escalationPolicyUid", plan.EscalationPolicyUID)
+		putString(body, "parentUid", plan.ParentUID)
 
 		return body
 	}
@@ -113,6 +122,7 @@ func (r *checkGroupResource) payload(plan, state *checkGroupModel) client.Payloa
 	// Update: an empty value clears the field.
 	body["description"] = stringOrEmpty(plan.Description)
 	body["escalationPolicyUid"] = stringOrEmpty(plan.EscalationPolicyUID)
+	body["parentUid"] = stringOrEmpty(plan.ParentUID)
 
 	putString(body, "slug", plan.Slug)
 
@@ -127,6 +137,7 @@ func (m *checkGroupModel) apply(group *client.CheckGroup) {
 	m.Description = optionalString(deref(group.Description), m.Description)
 	m.EscalationPolicyUID = optionalString(deref(group.EscalationPolicyUID), m.EscalationPolicyUID)
 	m.SortOrder = types.Int64Value(group.SortOrder)
+	m.ParentUID = optionalString(deref(group.ParentUID), m.ParentUID)
 }
 
 func (r *checkGroupResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {

@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 )
 
@@ -27,6 +28,21 @@ type Check struct {
 	CheckGroupUID       *string           `json:"checkGroupUid"`
 	EscalationPolicyUID *string           `json:"escalationPolicyUid"`
 	Status              string            `json:"status"`
+
+	DegradedEnabled         bool            `json:"degradedEnabled"`
+	DegradedFailures        int64           `json:"degradedFailures"`
+	DegradedFailuresWindow  int64           `json:"degradedFailuresWindow"`
+	DegradedSlow            int64           `json:"degradedSlow"`
+	DegradedSlowWindow      int64           `json:"degradedSlowWindow"`
+	SlowThresholdMs         int64           `json:"slowThresholdMs"`
+	FailQuorum              json.RawMessage `json:"failQuorum"`
+	FlapBackoffFactor       int64           `json:"flapBackoffFactor"`
+	FlappingWindowSeconds   int64           `json:"flappingWindowSeconds"`
+	MaxRecoveryMultiplier   int64           `json:"maxRecoveryMultiplier"`
+	RegionPool              []string        `json:"regionPool"`
+	RegionSpread            *string         `json:"regionSpread"`
+	ReminderIntervalSeconds *int64          `json:"reminderIntervalSeconds"`
+	TracerouteOnFailure     string          `json:"tracerouteOnFailure"`
 }
 
 // CreateCheck creates a check.
@@ -167,6 +183,16 @@ func (c *Client) DeleteChannel(ctx context.Context, uid string) error {
 // a write never round-trips them.
 type StatusPageSettings struct {
 	Subscriptions *SubscriptionsSettings `json:"subscriptions,omitempty"`
+	Availability  *AvailabilitySettings  `json:"availability,omitempty"`
+	Theme         map[string]any         `json:"theme,omitempty"`
+}
+
+// AvailabilitySettings are the thresholds of the availability bars; a nil
+// value uses the platform default.
+type AvailabilitySettings struct {
+	ThresholdUp        *float64 `json:"thresholdUp,omitempty"`
+	ThresholdDegraded  *float64 `json:"thresholdDegraded,omitempty"`
+	ExcludeMaintenance *bool    `json:"excludeMaintenance,omitempty"`
 }
 
 // SubscriptionsSettings is the page's visitor-subscription widget (email and
@@ -198,6 +224,8 @@ type StatusPage struct {
 	CustomCSS               *string            `json:"customCss"`
 	CustomDomain            *string            `json:"customDomain"`
 	RefreshIntervalSeconds  int64              `json:"refreshIntervalSeconds"`
+	MaintenancePastDays     int64              `json:"maintenancePastDays"`
+	MaintenanceUpcomingDays int64              `json:"maintenanceUpcomingDays"`
 	Settings                StatusPageSettings `json:"settings"`
 }
 
@@ -241,6 +269,13 @@ type StatusPageSection struct {
 	Slug     string           `json:"slug"`
 	Position int64            `json:"position"`
 	Selector *SectionSelector `json:"selector"`
+	Settings SectionSettings  `json:"settings"`
+}
+
+// SectionSettings are the display settings of a status page section.
+type SectionSettings struct {
+	Columns            int64 `json:"columns"`
+	CollapsedByDefault bool  `json:"collapsedByDefault"`
 }
 
 // ListStatusPageSections lists the sections of a page.
@@ -285,6 +320,7 @@ type StatusPageResource struct {
 	CheckGroupUID     string `json:"checkGroupUid"`
 	PublicName        string `json:"publicName"`
 	Explanation       string `json:"explanation"`
+	AutoPublish       *bool  `json:"autoPublish"`
 	ManagedBySelector bool   `json:"managedBySelector"`
 	Position          int64  `json:"position"`
 }
@@ -339,6 +375,9 @@ type MaintenanceWindow struct {
 	EndAt         string `json:"endAt"`
 	Recurrence    string `json:"recurrence"`
 	RecurrenceEnd string `json:"recurrenceEnd"`
+
+	StatusPageUIDs    []string `json:"statusPageUids"`
+	NotifySubscribers bool     `json:"notifySubscribers"`
 }
 
 // MaintenanceWindowCheck links a window to a check or a check group.
@@ -399,6 +438,7 @@ type CheckGroup struct {
 	Status              string           `json:"status"`
 	MemberStatusCounts  map[string]int64 `json:"memberStatusCounts"`
 	EscalationPolicyUID *string          `json:"escalationPolicyUid"`
+	ParentUID           *string          `json:"parentUid"`
 }
 
 // CreateCheckGroup creates a check group.
@@ -425,4 +465,20 @@ func (c *Client) UpdateCheckGroup(ctx context.Context, uid string, body Payload)
 // DeleteCheckGroup deletes a check group.
 func (c *Client) DeleteCheckGroup(ctx context.Context, uid string) error {
 	return c.do(ctx, http.MethodDelete, c.orgPath("check-groups", uid), nil, nil)
+}
+
+// Region is a region checks can run from.
+type Region struct {
+	Slug  string `json:"slug"`
+	Name  string `json:"name"`
+	Emoji string `json:"emoji"`
+}
+
+// ListRegions lists the regions available to the organization.
+func (c *Client) ListRegions(ctx context.Context) ([]Region, error) {
+	var out struct {
+		Data []Region `json:"data"`
+	}
+
+	return out.Data, c.do(ctx, http.MethodGet, c.orgPath("regions"), nil, &out)
 }
