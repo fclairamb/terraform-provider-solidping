@@ -1,7 +1,7 @@
 # The SolidPing release whose API the provider is checked against (api/openapi.yaml, see
 # api/coverage.yaml). Bumped by Renovate.
 # renovate: datasource=github-releases depName=fclairamb/solidping
-SOLIDPING_VERSION = v0.69.2
+SOLIDPING_VERSION = v0.72.0
 SPEC_URL = https://raw.githubusercontent.com/fclairamb/solidping/$(SOLIDPING_VERSION)/server/internal/app/openapi/openapi.yaml
 
 default: build
