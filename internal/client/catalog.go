@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"net/http"
+	"time"
 )
 
 // Severity classifies the incidents of the organization.
@@ -252,4 +253,29 @@ func (c *Client) UpdatePrivateRegion(ctx context.Context, slug string, body Payl
 // agents are still enrolled in it.
 func (c *Client) DeletePrivateRegion(ctx context.Context, slug string) error {
 	return c.do(ctx, http.MethodDelete, c.orgPath("private-regions", slug), nil, nil)
+}
+
+// AgentEnrollmentToken is a freshly minted one-shot token for enrolling an
+// agent into a private region. Token is returned only by
+// MintAgentEnrollmentToken; the API never reads it back (only its hash is
+// stored).
+type AgentEnrollmentToken struct {
+	UID       string    `json:"uid"`
+	Token     string    `json:"token"`
+	Region    string    `json:"region"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+// MintAgentEnrollmentToken mints a one-shot agent enrollment token for a
+// private region. The regionSlug is the raw private-region slug; expiresIn is
+// an optional Go duration (server default 24h, max 30d).
+func (c *Client) MintAgentEnrollmentToken(ctx context.Context, body Payload) (*AgentEnrollmentToken, error) {
+	var out AgentEnrollmentToken
+
+	return &out, c.do(ctx, http.MethodPost, c.orgPath("agent-enrollment-tokens"), body, &out)
+}
+
+// DeleteAgentEnrollmentToken revokes an unused enrollment token by UID.
+func (c *Client) DeleteAgentEnrollmentToken(ctx context.Context, uid string) error {
+	return c.do(ctx, http.MethodDelete, c.orgPath("agent-enrollment-tokens", uid), nil, nil)
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
@@ -21,7 +22,10 @@ const (
 	envToken    = "SOLIDPING_TOKEN" //nolint:gosec // name of an environment variable, not a credential
 )
 
-var _ provider.Provider = (*solidpingProvider)(nil)
+var (
+	_ provider.Provider                       = (*solidpingProvider)(nil)
+	_ provider.ProviderWithEphemeralResources = (*solidpingProvider)(nil)
+)
 
 type solidpingProvider struct {
 	version string
@@ -123,6 +127,7 @@ func (p *solidpingProvider) Configure(
 
 	resp.ResourceData = api
 	resp.DataSourceData = api
+	resp.EphemeralResourceData = api
 }
 
 func (p *solidpingProvider) Resources(_ context.Context) []func() resource.Resource {
@@ -159,5 +164,11 @@ func (p *solidpingProvider) DataSources(_ context.Context) []func() datasource.D
 		newOnCallScheduleDataSource,
 		newSeverityDataSource,
 		newTeamDataSource,
+	}
+}
+
+func (p *solidpingProvider) EphemeralResources(_ context.Context) []func() ephemeral.EphemeralResource {
+	return []func() ephemeral.EphemeralResource{
+		newAgentEnrollmentTokenEphemeralResource,
 	}
 }
