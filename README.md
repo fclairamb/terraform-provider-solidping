@@ -58,6 +58,7 @@ The token is an organization-scoped personal access token, created in the dashbo
 | `solidping_event_feed` | Atom feed of events; the secret and URL are shown once and live in the state. |
 | `solidping_org_parameter` | `${param:KEY}` values; secret values are write-only. |
 | `solidping_private_region` | Private location agents run checks from (`@slug`). |
+| `solidping_private_region_key` | Shared region key: provider-generated hybrid age keypair, public half registered on the region, secret identity in the state for the agents. |
 | `solidping_agent_enrollment_token` (ephemeral resource) | Mints a one-shot `spe_…` token for a private region. Never stored in the plan or state; pass `token` to a write-only attribute to persist it. |
 | `solidping_org_settings` | Settings of the organization: two-factor requirement, session length, default escalation policy, reminders, status page embedding. |
 | `solidping_org_default_regions` | Regions a check created without `regions` runs from. |
@@ -80,6 +81,9 @@ the *names* of the secret keys. The provider therefore splits a JSON object in t
   the defaults and generated values the server adds never show as drift.
 - `config_sensitive` / `settings_sensitive`: secret keys, marked sensitive, kept in the state as
   written and never refreshed. Removing a key clears the secret on the server.
+
+The shared region key (`solidping_private_region_key`) is also kept in the state as a sensitive
+`identity` (the server never returns it), mirroring `solidping_event_feed`.
 
 ## Developing
 

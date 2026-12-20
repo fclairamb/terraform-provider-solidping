@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-timetypes/timetypes"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -36,16 +37,22 @@ type privateRegionResource struct {
 }
 
 type privateRegionModel struct {
-	ID               types.String `tfsdk:"id"`
-	Slug             types.String `tfsdk:"slug"`
-	Name             types.String `tfsdk:"name"`
-	Emoji            types.String `tfsdk:"emoji"`
-	Region           types.String `tfsdk:"region"`
-	State            types.String `tfsdk:"state"`
-	AgentCount       types.Int64  `tfsdk:"agent_count"`
-	OnlineAgentCount types.Int64  `tfsdk:"online_agent_count"`
-	Capabilities     types.Map    `tfsdk:"capabilities"`
-	KeyMode          types.String `tfsdk:"key_mode"`
+	ID                   types.String      `tfsdk:"id"`
+	Slug                 types.String      `tfsdk:"slug"`
+	Name                 types.String      `tfsdk:"name"`
+	Emoji                types.String      `tfsdk:"emoji"`
+	Region               types.String      `tfsdk:"region"`
+	State                types.String      `tfsdk:"state"`
+	AgentCount           types.Int64       `tfsdk:"agent_count"`
+	OnlineAgentCount     types.Int64       `tfsdk:"online_agent_count"`
+	Capabilities         types.Map         `tfsdk:"capabilities"`
+	KeyMode              types.String      `tfsdk:"key_mode"`
+	RegionKeyRecipient   types.String      `tfsdk:"region_key_recipient"`
+	RegionKeyFingerprint types.String      `tfsdk:"region_key_fingerprint"`
+	RegionKeyCreatedAt   timetypes.RFC3339 `tfsdk:"region_key_created_at"`
+	AgentsWithRegionKey  types.Int64       `tfsdk:"agents_with_region_key"`
+	ChecksNeedingReseal  types.Int64       `tfsdk:"checks_needing_reseal"`
+	RegionKeyClassic     types.Bool        `tfsdk:"region_key_classic"`
 }
 
 func newPrivateRegionResource() resource.Resource { return &privateRegionResource{} }
@@ -117,8 +124,37 @@ func (r *privateRegionResource) Schema(_ context.Context, _ resource.SchemaReque
 			},
 			"key_mode": schema.StringAttribute{
 				Computed:            true,
-				MarkdownDescription: "Region key distribution mode (`perAgent`, ...).",
+				MarkdownDescription: "Region key distribution mode: `perAgent` or `shared`.",
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			},
+			"region_key_recipient": schema.StringAttribute{
+				Computed:            true,
+				MarkdownDescription: "Public recipient (`age1pq1…`) of the shared region key, when one is set.",
+				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			},
+			"region_key_fingerprint": schema.StringAttribute{
+				Computed:            true,
+				MarkdownDescription: "Fingerprint of the shared region key, when one is set.",
+				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			},
+			"region_key_created_at": schema.StringAttribute{
+				Computed:            true,
+				CustomType:          timetypes.RFC3339Type{},
+				MarkdownDescription: "When the shared region key was set, when one is set.",
+			},
+			"agents_with_region_key": schema.Int64Attribute{
+				Computed:            true,
+				MarkdownDescription: "Number of active agents advertising the current shared region key.",
+				PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+			},
+			"checks_needing_reseal": schema.Int64Attribute{
+				Computed:            true,
+				MarkdownDescription: "Number of sealed checks in the region not sealed to the current shared region key.",
+				PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
+			},
+			"region_key_classic": schema.BoolAttribute{
+				Computed:            true,
+				MarkdownDescription: "True when the shared region key is a classic (non-post-quantum) X25519 key.",
 			},
 		},
 	}
@@ -138,6 +174,19 @@ func (m *privateRegionModel) apply(ctx context.Context, region *client.PrivateRe
 	m.AgentCount = types.Int64Value(region.AgentCount)
 	m.OnlineAgentCount = types.Int64Value(region.OnlineAgentCount)
 	m.KeyMode = types.StringValue(region.KeyMode)
+	m.AgentsWithRegionKey = types.Int64Value(region.AgentsWithRegionKey)
+	m.ChecksNeedingReseal = types.Int64Value(region.ChecksNeedingReseal)
+	m.RegionKeyClassic = types.BoolValue(region.RegionKeyClassic)
+
+	if region.RegionKey != nil {
+		m.RegionKeyRecipient = types.StringValue(region.RegionKey.Recipient)
+		m.RegionKeyFingerprint = types.StringValue(region.RegionKey.Fingerprint)
+		m.RegionKeyCreatedAt = timetypes.NewRFC3339TimeValue(region.RegionKey.CreatedAt)
+	} else {
+		m.RegionKeyRecipient = types.StringNull()
+		m.RegionKeyFingerprint = types.StringNull()
+		m.RegionKeyCreatedAt = timetypes.NewRFC3339Null()
+	}
 
 	capabilities := region.Capabilities
 	if capabilities == nil {

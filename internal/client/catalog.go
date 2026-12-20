@@ -212,18 +212,29 @@ func (c *Client) DeleteOrgParameter(ctx context.Context, key string) error {
 	return c.do(ctx, http.MethodDelete, c.orgPath("parameters", key), nil, nil)
 }
 
+// RegionKey is the public half of a private region's shared sealing key.
+type RegionKey struct {
+	Recipient   string    `json:"recipient"`
+	Fingerprint string    `json:"fingerprint"`
+	CreatedAt   time.Time `json:"createdAt"`
+}
+
 // PrivateRegion is a private location agents run checks from. Its endpoints
 // live in the agents part of the API (they are absent from the OpenAPI file).
 type PrivateRegion struct {
-	Slug             string            `json:"slug"`
-	Name             string            `json:"name"`
-	Emoji            string            `json:"emoji"`
-	Region           string            `json:"region"`
-	AgentCount       int64             `json:"agentCount"`
-	OnlineAgentCount int64             `json:"onlineAgentCount"`
-	State            string            `json:"state"`
-	Capabilities     map[string]string `json:"capabilities"`
-	KeyMode          string            `json:"keyMode"`
+	Slug                string            `json:"slug"`
+	Name                string            `json:"name"`
+	Emoji               string            `json:"emoji"`
+	Region              string            `json:"region"`
+	AgentCount          int64             `json:"agentCount"`
+	OnlineAgentCount    int64             `json:"onlineAgentCount"`
+	State               string            `json:"state"`
+	Capabilities        map[string]string `json:"capabilities"`
+	KeyMode             string            `json:"keyMode"`
+	RegionKey           *RegionKey        `json:"regionKey,omitempty"`
+	AgentsWithRegionKey int64             `json:"agentsWithRegionKey"`
+	ChecksNeedingReseal int64             `json:"checksNeedingReseal"`
+	RegionKeyClassic    bool              `json:"regionKeyClassic"`
 }
 
 // ListPrivateRegions lists the private regions of the organization.
@@ -253,6 +264,26 @@ func (c *Client) UpdatePrivateRegion(ctx context.Context, slug string, body Payl
 // agents are still enrolled in it.
 func (c *Client) DeletePrivateRegion(ctx context.Context, slug string) error {
 	return c.do(ctx, http.MethodDelete, c.orgPath("private-regions", slug), nil, nil)
+}
+
+// SetRegionKey sets or rotates a private region's shared key with the given
+// hybrid age recipient. With force false the server refuses (409
+// REGION_KEY_NOT_DISTRIBUTED) while active agents do not advertise the key.
+func (c *Client) SetRegionKey(ctx context.Context, slug, recipient string, force bool) (*RegionKey, error) {
+	body := Payload{"recipient": recipient}
+	if force {
+		body["force"] = true
+	}
+
+	var out RegionKey
+
+	return &out, c.do(ctx, http.MethodPut, c.orgPath("private-regions", slug, "region-key"), body, &out)
+}
+
+// DeleteRegionKey removes a private region's shared key, putting it back on a
+// key per agent.
+func (c *Client) DeleteRegionKey(ctx context.Context, slug string) error {
+	return c.do(ctx, http.MethodDelete, c.orgPath("private-regions", slug, "region-key"), nil, nil)
 }
 
 // AgentEnrollmentToken is a freshly minted one-shot token for enrolling an
