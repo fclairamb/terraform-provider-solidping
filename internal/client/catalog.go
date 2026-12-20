@@ -274,8 +274,3 @@ func (c *Client) MintAgentEnrollmentToken(ctx context.Context, body Payload) (*A
 
 	return &out, c.do(ctx, http.MethodPost, c.orgPath("agent-enrollment-tokens"), body, &out)
 }
-
-// DeleteAgentEnrollmentToken revokes an unused enrollment token by UID.
-func (c *Client) DeleteAgentEnrollmentToken(ctx context.Context, uid string) error {
-	return c.do(ctx, http.MethodDelete, c.orgPath("agent-enrollment-tokens", uid), nil, nil)
-}

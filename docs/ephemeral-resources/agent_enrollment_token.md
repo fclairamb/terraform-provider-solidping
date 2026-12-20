@@ -23,8 +23,11 @@ The token is shown only once, enrolls a single agent, and expires after `expires
 # are opened during plan/apply and are not saved in the Terraform state or
 # plan: pass `token` to a write-only attribute (or another ephemeral context)
 # to store it where the agent can read it.
+# Use the computed `.id` (the slug) of the region, not `.slug`: when the region
+# is created in the same configuration, `.id` is unknown at plan time, so
+# Terraform defers opening the ephemeral resource until the region exists.
 ephemeral "solidping_agent_enrollment_token" "agent" {
-  region_slug = solidping_private_region.dc1.slug
+  region_slug = solidping_private_region.dc1.id
   expires_in  = "1h"
 }
 ```
@@ -35,6 +38,8 @@ ephemeral "solidping_agent_enrollment_token" "agent" {
 ### Required
 
 - `region_slug` (String) Slug of the private region the agent will be enrolled into (without the `@` prefix). The returned `region` is the `@<slug>` reference.
+
+Reference the region's computed `id` (e.g. `solidping_private_region.dc1.id`) rather than its `slug` when creating the region in the same configuration: the ephemeral resource is opened during plan when this value is known, before the region exists.
 
 ### Optional
 

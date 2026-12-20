@@ -61,7 +61,10 @@ func (r *agentEnrollmentTokenEphemeralResource) Schema(
 			"region_slug": eschema.StringAttribute{
 				Required: true,
 				MarkdownDescription: "Slug of the private region the agent will be enrolled into " +
-					"(without the `@` prefix). The returned `region` is the `@<slug>` reference.",
+					"(without the `@` prefix). The returned `region` is the `@<slug>` reference.\n\n" +
+					"Reference the region's computed `id` (e.g. `solidping_private_region.dc1.id`) rather " +
+					"than its `slug` when creating the region in the same configuration: the ephemeral " +
+					"resource is opened during plan when this value is known, before the region exists.",
 				Validators: []validator.String{
 					stringvalidator.RegexMatches(privateRegionSlugRegexp,
 						"must be 2-30 lowercase letters, digits and hyphens, starting with a letter"),

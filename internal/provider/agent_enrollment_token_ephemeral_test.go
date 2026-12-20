@@ -47,7 +47,7 @@ resource "solidping_private_region" "test" {
 }
 
 ephemeral "solidping_agent_enrollment_token" "test" {
-  region_slug = solidping_private_region.test.slug
+  region_slug = solidping_private_region.test.id
   expires_in  = "1h"
 }
 
