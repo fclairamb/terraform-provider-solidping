@@ -30,6 +30,7 @@ covered:
   solidping_on_call_schedule_override: [listOncallOverrides, createOncallOverride, deleteOncallOverride]
   solidping_org_default_regions: [getOrgDefaultRegions, setOrgDefaultRegions]
   solidping_org_parameter: [listOrgParameters, getOrgParameter, setOrgParameter, deleteOrgParameter]
+  solidping_org_profile: [updateOrgProfile, uploadOrgLogo, deleteOrgLogo, getCurrentUser]
   solidping_org_settings: [getOrgSettings, updateOrgSettings]
   solidping_private_region: [listPrivateRegions, createPrivateRegion, updatePrivateRegion, deletePrivateRegion]
   solidping_report_schedule: [createReportSchedule, getReportSchedule, updateReportSchedule, deleteReportSchedule]
@@ -43,8 +44,6 @@ covered:
   solidping_team: [createTeam, getTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamLink,
     removeTeamLink]
 gaps:
-- note: Organization profile (name) and logo (#53).
-  operations: [updateOrgProfile, uploadOrgLogo, deleteOrgLogo]
 - note: 'Organization members and invitations: solidping_member, solidping_invitation (#54).'
   operations: [listMembers, addMember, getMember, updateMember, removeMember, listInvitations, createInvitation,
     deleteInvitation]
@@ -112,7 +111,7 @@ skipped:
   operations: [downloadAgentRelease]
 - reason: 'Sign-in, sessions and the account of a person: not configuration.'
   operations: [acceptInvite, beginPasskeyRegistration, beginPasskeyStepUp, changePassword, confirm2FA,
-    confirmRegistration, deleteMe, exchangeHandoffCode, exportMe, finishPasskeyStepUp, getCurrentUser,
+    confirmRegistration, deleteMe, exchangeHandoffCode, exportMe, finishPasskeyStepUp,
     getDeviceConsent, getInvite, listAllTokens, listAuthProviders, login, logout, pollDeviceToken, refreshToken,
     register, requestPasswordReset, resetPassword, respondToDeviceConsent, setup2FA, startDeviceAuthorization,
     switchOrg, telegramCallback, telegramLogin, updateMe]
@@ -190,6 +189,12 @@ fields:
   solidping_org_settings:
     gaps:
       auditRetentionDays: Audit log retention raised by the organization (`audit_retention_days`).
+  solidping_org_profile:
+    skip:
+      slug: 'Computed only: renaming moves every URL of the organization and invalidates the
+        org-scoped token the provider talks with (probed on 0.73.0: a personal access token
+        cannot carry the rename out, the server applies it then answers an error). Renamed
+        by a person in the dashboard.'
   solidping_status_page:
     skip:
       checkUids: Seeds the default section at creation; sections are managed with solidping_status_page_section.

@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"strings"
 	"time"
@@ -103,22 +105,12 @@ func (c *Client) orgPath(segments ...string) string {
 	return "/api/v1/orgs/" + url.PathEscape(c.org) + "/" + strings.Join(parts, "/")
 }
 
-// do sends a request and decodes the JSON response into out (when non-nil).
-func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
-	var reader io.Reader
-
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return fmt.Errorf("encoding request: %w", err)
-		}
-
-		reader = bytes.NewReader(raw)
-	}
-
+// send builds and sends a request with the given content type and body (nil
+// for none) and returns the response. The caller closes the body.
+func (c *Client) send(ctx context.Context, method, path, contentType string, reader io.Reader) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.endpoint+path, reader)
 	if err != nil {
-		return fmt.Errorf("building request: %w", err)
+		return nil, fmt.Errorf("building request: %w", err)
 	}
 
 	req.Header.Set("Accept", "application/json")
@@ -128,20 +120,53 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("%s %s: %w", method, path, err)
+		return nil, fmt.Errorf("%s %s: %w", method, path, err)
+	}
+
+	return resp, nil
+}
+
+// readLimited reads a response body of a bounded size.
+func readLimited(body io.Reader, path string) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(body, maxBodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("reading response of %s: %w", path, err)
+	}
+
+	return raw, nil
+}
+
+// do sends a request and decodes the JSON response into out (when non-nil).
+func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	var reader io.Reader
+	contentType := ""
+
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return fmt.Errorf("encoding request: %w", err)
+		}
+
+		reader = bytes.NewReader(raw)
+		contentType = "application/json"
+	}
+
+	resp, err := c.send(ctx, method, path, contentType, reader)
+	if err != nil {
+		return err
 	}
 
 	defer func() { _ = resp.Body.Close() }()
 
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	raw, err := readLimited(resp.Body, path)
 	if err != nil {
-		return fmt.Errorf("%s %s: reading response: %w", method, path, err)
+		return fmt.Errorf("%s %s: %w", method, path, err)
 	}
 
 	if resp.StatusCode >= http.StatusBadRequest {
@@ -160,6 +185,43 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	}
 
 	return nil
+}
+
+// multipartBody is a single-file multipart/form-data payload (a logo upload).
+type multipartBody struct {
+	field       string
+	filename    string
+	contentType string
+	data        []byte
+}
+
+// build returns the encoded body and its Content-Type header. The file part
+// carries the given content type: the server decides from it whether the
+// upload is an acceptable logo image.
+func (b *multipartBody) build() (io.Reader, string, error) {
+	// A logo is capped at 1 MB by the server: building the body in memory is fine.
+	var buf bytes.Buffer
+
+	writer := multipart.NewWriter(&buf)
+
+	header := textproto.MIMEHeader{}
+	header.Set("Content-Disposition", fmt.Sprintf("form-data; name=%q; filename=%q", b.field, b.filename))
+	header.Set("Content-Type", b.contentType)
+
+	part, err := writer.CreatePart(header)
+	if err != nil {
+		return nil, "", fmt.Errorf("building multipart request: %w", err)
+	}
+
+	if _, err := part.Write(b.data); err != nil {
+		return nil, "", fmt.Errorf("building multipart request: %w", err)
+	}
+
+	if err := writer.Close(); err != nil {
+		return nil, "", fmt.Errorf("building multipart request: %w", err)
+	}
+
+	return &buf, writer.FormDataContentType(), nil
 }
 
 func decodeError(status int, raw []byte) error {
