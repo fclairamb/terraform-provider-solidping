@@ -28,6 +28,7 @@ covered:
   solidping_on_call_schedule: [createOncallSchedule, getOncallSchedule, updateOncallSchedule, deleteOncallSchedule,
     enableOncallIcalFeed, disableOncallIcalFeed, rotateOncallIcalFeed]
   solidping_on_call_schedule_override: [listOncallOverrides, createOncallOverride, deleteOncallOverride]
+  solidping_integration_identity: [listIntegrationIdentities, setIntegrationIdentity, deleteIntegrationIdentity]
   solidping_org_default_regions: [getOrgDefaultRegions, setOrgDefaultRegions]
   solidping_org_parameter: [listOrgParameters, getOrgParameter, setOrgParameter, deleteOrgParameter]
   solidping_org_settings: [getOrgSettings, updateOrgSettings]
@@ -50,8 +51,6 @@ gaps:
     deleteInvitation]
 - note: 'API tokens of the organization: a solidping_api_token resource (#55).'
   operations: [listOrgTokens, createToken, revokeToken]
-- note: Link between SolidPing users and their identity in an integration (Slack user id, ...) (#56).
-  operations: [listIntegrationIdentities, setIntegrationIdentity, deleteIntegrationIdentity]
 - note: Status page subscribers, webhook endpoints included (#57).
   operations: [listStatusPageSubscribers, subscribeToStatusPage, createStatusPageEndpointSubscriber, removeStatusPageSubscriber]
 - note: Status page kiosk token (#58).
