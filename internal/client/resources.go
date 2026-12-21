@@ -255,6 +255,60 @@ func (c *Client) DeleteStatusPage(ctx context.Context, uid string) error {
 	return c.do(ctx, http.MethodDelete, c.orgPath("status-pages", uid), nil, nil)
 }
 
+// StatusPageSubscriber is a subscriber of a status page: an email address
+// (public double opt-in) or an operator-registered webhook/Slack endpoint. The
+// `Endpoint` of an endpoint subscriber is a MASKED hint: the real URL is stored
+// encrypted and never returned.
+type StatusPageSubscriber struct {
+	UID          string  `json:"uid"`
+	Email        *string `json:"email"`
+	Channel      string  `json:"channel"`
+	Endpoint     string  `json:"endpoint"`
+	FailureCount int64   `json:"failureCount"`
+	Disabled     bool    `json:"disabled"`
+	Scope        string  `json:"scope"`
+	IncidentUID  string  `json:"incidentUid"`
+	Confirmed    bool    `json:"confirmed"`
+	CreatedAt    string  `json:"createdAt"`
+}
+
+// StatusPageEndpointSubscriber is the response of an endpoint-subscription
+// create: the signing secret is echoed exactly once, here.
+type StatusPageEndpointSubscriber struct {
+	StatusPageSubscriber
+	SigningSecret string `json:"signingSecret"`
+}
+
+// ListStatusPageSubscribers lists the subscribers of a status page.
+func (c *Client) ListStatusPageSubscribers(ctx context.Context, pageUID string) ([]StatusPageSubscriber, error) {
+	var out listEnvelope[StatusPageSubscriber]
+
+	path := c.orgPath("status-pages", pageUID, "subscribers")
+
+	return out.Data, c.do(ctx, http.MethodGet, path, nil, &out)
+}
+
+// CreateStatusPageEndpointSubscriber registers a webhook or Slack delivery for
+// a status page.
+func (c *Client) CreateStatusPageEndpointSubscriber(
+	ctx context.Context, pageUID string, body Payload,
+) (*StatusPageEndpointSubscriber, error) {
+	var out struct {
+		Data StatusPageEndpointSubscriber `json:"data"`
+	}
+
+	path := c.orgPath("status-pages", pageUID, "subscribers", "endpoints")
+
+	return &out.Data, c.do(ctx, http.MethodPost, path, body, &out)
+}
+
+// DeleteStatusPageSubscriber removes a subscriber from a status page.
+func (c *Client) DeleteStatusPageSubscriber(ctx context.Context, pageUID, uid string) error {
+	path := c.orgPath("status-pages", pageUID, "subscribers", uid)
+
+	return c.do(ctx, http.MethodDelete, path, nil, nil)
+}
+
 // SectionSelector is the dynamic-membership rule of a section.
 type SectionSelector struct {
 	All           bool              `json:"all,omitempty"`

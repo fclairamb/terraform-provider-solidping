@@ -36,6 +36,8 @@ covered:
   solidping_severity: [createSeverity, getSeverity, updateSeverity, deleteSeverity]
   solidping_slo: [createSlo, getSlo, updateSlo, deleteSlo, listSloAlertPolicies, getSloAlertPolicy, updateSloAlertPolicy]
   solidping_status_page: [createStatusPage, getStatusPage, updateStatusPage, deleteStatusPage]
+  solidping_status_page_endpoint_subscriber: [listStatusPageSubscribers, createStatusPageEndpointSubscriber,
+    removeStatusPageSubscriber]
   solidping_status_page_section: [listStatusPageSections, createStatusPageSection, getStatusPageSection,
     updateStatusPageSection, deleteStatusPageSection, listStatusPageResources, createStatusPageResource,
     updateStatusPageResource, deleteStatusPageResource, reorderStatusPageResources]
@@ -52,8 +54,6 @@ gaps:
   operations: [listOrgTokens, createToken, revokeToken]
 - note: Link between SolidPing users and their identity in an integration (Slack user id, ...) (#56).
   operations: [listIntegrationIdentities, setIntegrationIdentity, deleteIntegrationIdentity]
-- note: Status page subscribers, webhook endpoints included (#57).
-  operations: [listStatusPageSubscribers, subscribeToStatusPage, createStatusPageEndpointSubscriber, removeStatusPageSubscriber]
 - note: Status page kiosk token (#58).
   operations: [generateStatusPageKioskToken, revokeStatusPageKioskToken]
 - note: 'Server-wide settings of a self-hosted instance (super admin): system parameters and regions (#59).'
@@ -93,10 +93,11 @@ skipped:
     trigger previews.'
   operations: [getCheckContext, getIncidentContext, knowledgeTriggerMatches, listKnowledgeVersions, revertKnowledge,
     validateKnowledge]
-- reason: Public status page endpoints, read by visitors.
+- reason: 'Public status page endpoints, read by visitors. The public email subscription is a visitor
+    workflow: double opt-in, unauthenticated, not operator configuration.'
   operations: [customDomainAllowed, getEmbedWidgetV1, getStatusPageBadge, statusPageFeed, statusPageManifest,
-    unlockDefaultStatusPage, unlockStatusPage, viewDefaultStatusPage, viewPublicStatusPageIncidents, viewStatusPage,
-    viewStatusPageSummary]
+    subscribeToStatusPage, unlockDefaultStatusPage, unlockStatusPage, viewDefaultStatusPage,
+    viewPublicStatusPageIncidents, viewStatusPage, viewStatusPageSummary]
 - reason: Status page incidents are runtime communication, written during an incident.
   operations: [createStatusPageIncident, createStatusPageIncidentUpdate, getStatusPageIncident, listStatusPageIncidents,
     updateStatusPageIncident]

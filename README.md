@@ -57,6 +57,7 @@ With OpenTofu, run the same with `tofu`.
 | `solidping_channel` | Every channel type except Slack, which is created by installing the Slack app. |
 | `solidping_status_page` | The page itself, including its public refresh interval. |
 | `solidping_status_page_section` | A section and its components: a hand-curated list, or a selector. |
+| `solidping_status_page_endpoint_subscriber` | Webhook or Slack delivery of a status page; the URL and the signing secret are credentials the API never returns, they live in the state. |
 | `solidping_maintenance_window` | One-off or recurring, with its checks and check groups. |
 | `solidping_status_update` | A post on a status page (optionally scoped to a section, check or incident, with translations). Removing `section_uid`, `check_uid`, `incident_uid`, `link_url` or `translations` from the config clears them on the server. |
 | `solidping_slo` | Service level objective on a check or check group, with its built-in burn-rate alert policies. |
