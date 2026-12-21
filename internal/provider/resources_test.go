@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
@@ -484,6 +485,224 @@ resource "solidping_channel" "test" {
 			},
 		},
 	})
+}
+
+// TestAccChannelResource_auditStream covers the audit_stream block: enable
+// with an explicit selection, update it, disable, import. The API disables
+// asynchronously (the server drains the queued events first): the provider
+// reads a draining stream as disabled, so the plan stays empty right away.
+func TestAccChannelResource_auditStream(t *testing.T) {
+	suffix := acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	name := "solidping_channel.audit"
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy: checkDestroyed("solidping_channel", func(ctx context.Context, api *client.Client, rs *terraform.ResourceState) error {
+			_, err := api.GetChannel(ctx, rs.Primary.ID)
+
+			return err
+		}),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_channel" "audit" {
+  type = "webhook"
+  name = "TF acc audit %[1]s"
+
+  settings = jsonencode({
+    url = "https://acme.com/hooks/%[1]s"
+  })
+
+  audit_stream = {
+    enabled    = true
+    categories = ["check", "auth"]
+  }
+}
+`, suffix),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "audit_stream.enabled", "true"),
+					checkAuditStream(name, true, []string{"auth", "check"}),
+				),
+			},
+			{
+				ResourceName:      name,
+				ImportState:       true,
+				ImportStateIdFunc: importID(name),
+				ImportStateVerify: true,
+			},
+			{
+				Config: testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_channel" "audit" {
+  type = "webhook"
+  name = "TF acc audit %[1]s"
+
+  settings = jsonencode({
+    url = "https://acme.com/hooks/%[1]s"
+  })
+
+  audit_stream = {
+    enabled    = true
+    categories = ["incident", "auth", "auth", "config"]
+  }
+}
+`, suffix),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "audit_stream.enabled", "true"),
+					checkAuditStream(name, true, []string{"auth", "config", "incident"}),
+				),
+			},
+			{
+				// Disabling keeps the selection server-side; the drain is
+				// asynchronous and must not leave a diff in the meantime.
+				Config: testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_channel" "audit" {
+  type = "webhook"
+  name = "TF acc audit %[1]s"
+
+  settings = jsonencode({
+    url = "https://acme.com/hooks/%[1]s"
+  })
+
+  audit_stream = {
+    enabled = false
+  }
+}
+`, suffix),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "audit_stream.enabled", "false"),
+					checkAuditStream(name, false, nil),
+				),
+			},
+			{
+				// Removing the block leaves the server value alone: the stream
+				// stays disabled and the computed attribute keeps its value.
+				Config: testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_channel" "audit" {
+  type = "webhook"
+  name = "TF acc audit %[1]s"
+
+  settings = jsonencode({
+    url = "https://acme.com/hooks/%[1]s"
+  })
+}
+`, suffix),
+				Check: resource.TestCheckResourceAttr(name, "audit_stream.enabled", "false"),
+			},
+			{
+				// Only webhook, otlp-logs and syslog channels can stream audit
+				// events: the config itself is refused.
+				Config: testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_channel" "refused" {
+  type = "email"
+  name = "TF acc audit %[1]s"
+
+  settings = jsonencode({
+    emails = ["audit@acme.com"]
+  })
+
+  audit_stream = {
+    enabled    = true
+    categories = ["auth"]
+  }
+}
+`, suffix),
+				ExpectError: regexp.MustCompile(`cannot stream audit events`),
+			},
+			{
+				// The refused config above never applied: drop it so the destroy
+				// phase has nothing invalid to plan.
+				Config: testAccProviderConfig,
+			},
+		},
+	})
+}
+
+// checkAuditStream verifies the channel the state names carries the expected
+// audit stream on the server. wantCategories is compared with the server's
+// sorted selection; pass nil to skip it (a disabled stream may keep its
+// selection or lose it with the channel).
+// TestAccChannelResource_auditStreamDefaultCategories enables a stream without a selection: the
+// server applies its default event families.
+func TestAccChannelResource_auditStreamDefaultCategories(t *testing.T) {
+	suffix := acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	name := "solidping_channel.audiodefault"
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy: checkDestroyed("solidping_channel", func(ctx context.Context, api *client.Client, rs *terraform.ResourceState) error {
+			_, err := api.GetChannel(ctx, rs.Primary.ID)
+
+			return err
+		}),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_channel" "audiodefault" {
+  type = "webhook"
+  name = "TF acc audit default %[1]s"
+
+  settings = jsonencode({
+    url = "https://acme.com/hooks/default-%[1]s"
+  })
+
+  audit_stream = {
+    enabled = true
+  }
+}
+`, suffix),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "audit_stream.enabled", "true"),
+					func(s *terraform.State) error {
+						rs := s.RootModule().Resources[name]
+
+						count := rs.Primary.Attributes["audit_stream.categories.#"]
+						if count == "" || count == "0" {
+							return fmt.Errorf("expected the server's default audit categories, got %q", count)
+						}
+
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+func checkAuditStream(name string, enabled bool, wantCategories []string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		channel, err := testAccClient().GetChannel(context.Background(), s.RootModule().Resources[name].Primary.ID)
+		if err != nil {
+			return err
+		}
+
+		stream := channel.AuditStream
+		if stream == nil {
+			if enabled {
+				return fmt.Errorf("channel has no audit stream, expected enabled")
+			}
+
+			return nil
+		}
+
+		if !enabled && stream.Status != nil && stream.Status.State == "stopping" &&
+			stream.Status.StopReason == "disabled" {
+			// The server drains asynchronously: still enabled until then.
+			return nil
+		}
+
+		if stream.Enabled != enabled {
+			return fmt.Errorf("audit stream enabled is %v, expected %v (status %v)",
+				stream.Enabled, enabled, stream.Status)
+		}
+
+		if wantCategories != nil && !slices.Equal(stream.Categories, wantCategories) {
+			return fmt.Errorf("audit stream categories are %v, expected %v", stream.Categories, wantCategories)
+		}
+
+		return nil
+	}
 }
 
 func TestAccChannelResource_slackRefused(t *testing.T) {

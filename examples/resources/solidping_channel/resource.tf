@@ -7,6 +7,12 @@ resource "solidping_channel" "ops_webhook" {
     url     = "https://hooks.acme.com/solidping"
     headers = { "X-Source" = "solidping" }
   })
+
+  # Stream the organization's audit events to the webhook as well.
+  audit_stream = {
+    enabled    = true
+    categories = ["auth", "member", "integration", "org"]
+  }
 }
 
 # An ntfy topic, with its access token kept out of the readable settings.
