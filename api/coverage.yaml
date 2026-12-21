@@ -29,6 +29,7 @@ covered:
     enableOncallIcalFeed, disableOncallIcalFeed, rotateOncallIcalFeed]
   solidping_on_call_schedule_override: [listOncallOverrides, createOncallOverride, deleteOncallOverride]
   solidping_org_default_regions: [getOrgDefaultRegions, setOrgDefaultRegions]
+  solidping_knowledge: [listKnowledge, createKnowledge, getKnowledge, updateKnowledge, deleteKnowledge]
   solidping_org_parameter: [listOrgParameters, getOrgParameter, setOrgParameter, deleteOrgParameter]
   solidping_org_settings: [getOrgSettings, updateOrgSettings]
   solidping_private_region: [listPrivateRegions, createPrivateRegion, updatePrivateRegion, deletePrivateRegion]
@@ -65,8 +66,6 @@ gaps:
 - note: 'Check templates: save a check as a template, create or link checks from it, propagate it and set its visibility (#50).'
   operations: [listSharedTemplates, getSharedTemplate, resolveTemplate, createCheckFromTemplate, saveCheckAsTemplate,
     downloadTemplateDocument, listTemplateLinkedChecks, propagateTemplate, setTemplateVisibility, detachTemplateLink]
-- note: 'Knowledge entries (context, notes, runbooks): a solidping_knowledge resource (#51).'
-  operations: [listKnowledge, createKnowledge, getKnowledge, updateKnowledge, deleteKnowledge]
 skipped:
 - reason: Read-only listings with no data source yet (the resources look items up by uid or slug).
   operations: [getOrgDependencyGraph, listCheckGroupTeams, listCheckGroups, listChecks, listEscalationPolicies,

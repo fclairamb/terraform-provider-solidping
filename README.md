@@ -71,6 +71,7 @@ With OpenTofu, run the same with `tofu`.
 | `solidping_private_region` | Private location agents run checks from (`@slug`). |
 | `solidping_org_settings` | Settings of the organization: two-factor requirement, session length, default escalation policy, reminders, status page embedding. |
 | `solidping_org_default_regions` | Regions a check created without `regions` runs from. |
+| `solidping_knowledge` | Knowledge entries: the context of the org, a check group or a check (with typed `fields`), notes and runbooks. Only a runbook carries a `trigger`; removing `fields` or `trigger` from the config clears them on the server. |
 
 Data sources `solidping_check`, `solidping_channel`, `solidping_status_page`, `solidping_severity`,
 `solidping_team`, `solidping_escalation_policy` and `solidping_on_call_schedule` look up existing
