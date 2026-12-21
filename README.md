@@ -64,6 +64,7 @@ With OpenTofu, run the same with `tofu`.
 | `solidping_escalation_policy` | The ordered steps a firing check walks through (users, schedules, connections, all admins). |
 | `solidping_on_call_schedule` | A daily or weekly rotation over an ordered list of users, and its iCal feed. |
 | `solidping_on_call_schedule_override` | A one-off override: one user takes the page for a fixed window. |
+| `solidping_integration_identity` | Mapping between a member and their identity on a Slack / Discord-bot integration, for mentions. |
 | `solidping_severity` | Severity of the incident lifecycle, with its notification channels and the default. |
 | `solidping_team` | Organization members and their view/edit access to check groups. |
 | `solidping_event_feed` | Atom feed of events; the secret and URL are shown once and live in the state. |
