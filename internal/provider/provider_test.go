@@ -94,9 +94,9 @@ func testAccPreCheck(t *testing.T) {
 	}
 }
 
-// serverAtLeast tells whether the server under test is at least major.minor.
+// serverAtLeast tells whether the server under test is at least 0.minor.
 // A development build ("dev") is taken as the latest.
-func serverAtLeast(major, minor int) bool {
+func serverAtLeast(minor int) bool {
 	parts := strings.SplitN(strings.TrimPrefix(accVersion, "v"), ".", 3)
 	if len(parts) < 2 {
 		return true
@@ -109,7 +109,7 @@ func serverAtLeast(major, minor int) bool {
 		return true
 	}
 
-	return gotMajor > major || (gotMajor == major && gotMinor >= minor)
+	return gotMajor > 0 || gotMinor >= minor
 }
 
 const testAccProviderConfig = `

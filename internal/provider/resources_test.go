@@ -390,7 +390,7 @@ resource "solidping_check" "member" {
 						}
 
 						// SolidPing 0.70 expels the checks of a deleted group (solidping#1521).
-						if serverAtLeast(0, 70) {
+						if serverAtLeast(70) {
 							if check.CheckGroupUID != nil && *check.CheckGroupUID != "" {
 								return fmt.Errorf("member check still references the deleted group %s", *check.CheckGroupUID)
 							}
@@ -695,7 +695,7 @@ func TestAccStatusPageResource_refreshInterval(t *testing.T) {
 			testAccPreCheck(t)
 
 			// `refreshIntervalSeconds` ships in v0.69.0.
-			if !serverAtLeast(0, 69) {
+			if !serverAtLeast(69) {
 				t.Skip("refresh_interval_seconds requires SolidPing 0.69 or later")
 			}
 		},
@@ -854,7 +854,7 @@ resource "solidping_maintenance_window" "test" {
 
 	steps = append(steps, resource.TestStep{
 		// Clearing description and recurrence_end needs a server that reads an explicit null.
-		SkipFunc: func() (bool, error) { return !serverAtLeast(0, 53), nil },
+		SkipFunc: func() (bool, error) { return !serverAtLeast(53), nil },
 		Config: testAccProviderConfig + checks + fmt.Sprintf(`
 resource "solidping_maintenance_window" "test" {
   title    = "TF acc %[1]s moved"

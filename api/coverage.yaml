@@ -194,7 +194,8 @@ fields:
     skip:
       checkUids: Seeds the default section at creation; sections are managed with solidping_status_page_section.
       historyDays: Deprecated in favour of historyPeriod (history_period).
-      settings: Split by section into availability, theme and show_subscriptions (the subscriptions section).
+      settings: Split by section into availability, theme, show_subscriptions (the subscriptions section),
+        show_recent_updates (recentUpdates) and show_past_incidents (pastIncidents).
   solidping_status_page_section:
     skip:
       uids: The order of the resources follows the resources list.
