@@ -23,6 +23,7 @@ covered:
   solidping_check_group: [createCheckGroup, getCheckGroup, updateCheckGroup, deleteCheckGroup]
   solidping_escalation_policy: [createEscalationPolicy, getEscalationPolicy, updateEscalationPolicy, deleteEscalationPolicy]
   solidping_event_feed: [listEventFeeds, createEventFeed, rotateEventFeed, revokeEventFeed]
+  solidping_agent_token: [listAgentTokensViaChannel, createAgentTokenViaChannel, revokeAgentTokenViaChannel]
   solidping_maintenance_window: [createMaintenanceWindow, getMaintenanceWindow, updateMaintenanceWindow,
     deleteMaintenanceWindow, listMaintenanceWindowChecks, setMaintenanceWindowChecks]
   solidping_on_call_schedule: [createOncallSchedule, getOncallSchedule, updateOncallSchedule, deleteOncallSchedule,
@@ -59,15 +60,14 @@ gaps:
 - note: 'Server-wide settings of a self-hosted instance (super admin): system parameters and regions (#59).'
   operations: [listSystemParameters, getSystemParameter, setSystemParameter, deleteSystemParameter, getSystemRegions,
     setSystemRegions]
-- note: 'AI agent (A2A) integration tokens: a solidping_agent_token resource (#52).'
-  operations: [listAgentTokens, createAgentToken, revokeAgentToken, listAgentTokensViaChannel, createAgentTokenViaChannel,
-    revokeAgentTokenViaChannel]
 - note: 'Check templates: save a check as a template, create or link checks from it, propagate it and set its visibility (#50).'
   operations: [listSharedTemplates, getSharedTemplate, resolveTemplate, createCheckFromTemplate, saveCheckAsTemplate,
     downloadTemplateDocument, listTemplateLinkedChecks, propagateTemplate, setTemplateVisibility, detachTemplateLink]
 - note: 'Knowledge entries (context, notes, runbooks): a solidping_knowledge resource (#51).'
   operations: [listKnowledge, createKnowledge, getKnowledge, updateKnowledge, deleteKnowledge]
 skipped:
+- reason: Same endpoints as the /channels alias, kept for integration clients.
+  operations: [listAgentTokens, createAgentToken, revokeAgentToken]
 - reason: Read-only listings with no data source yet (the resources look items up by uid or slug).
   operations: [getOrgDependencyGraph, listCheckGroupTeams, listCheckGroups, listChecks, listEscalationPolicies,
     listMaintenanceWindows, listOncallSchedules, listRegions, listReportSchedules, listSealingRecipients,

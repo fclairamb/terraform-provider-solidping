@@ -67,6 +67,7 @@ With OpenTofu, run the same with `tofu`.
 | `solidping_severity` | Severity of the incident lifecycle, with its notification channels and the default. |
 | `solidping_team` | Organization members and their view/edit access to check groups. |
 | `solidping_event_feed` | Atom feed of events; the secret and URL are shown once and live in the state. |
+| `solidping_agent_token` | MCP token of an AI agent (A2A) channel; the token is shown once and lives in the state. |
 | `solidping_org_parameter` | `${param:KEY}` values; secret values are write-only. |
 | `solidping_private_region` | Private location agents run checks from (`@slug`). |
 | `solidping_org_settings` | Settings of the organization: two-factor requirement, session length, default escalation policy, reminders, status page embedding. |
