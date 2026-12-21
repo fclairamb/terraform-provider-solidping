@@ -4,7 +4,7 @@ info:
   description: Multi-protocol monitoring and health checking API
   version: "0.1"
   contact:
-    name: Florent Clairambault - https://github.com/fclairamb/solidping/issues
+    name: Florent Clairambault - https://github.com/solidping/solidping/issues
   license:
     name: AGPL-3.0
     url: https://www.gnu.org/licenses/agpl-3.0.html
@@ -58,6 +58,8 @@ tags:
     description: Check group management
   - name: Teams
     description: Teams and their rights on check groups (admin)
+  - name: Knowledge
+    description: Context and notes written about the organization, check groups and checks, and the effective context agents read
   - name: Severities
     description: Severity primitives (channel-set bundles)
   - name: Labels
@@ -280,6 +282,33 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LimitsResponse"
+
+  /api/mgmt/encryption:
+    get:
+      tags: [Management]
+      summary: Master key fingerprints and re-wrap state
+      description: >
+        Returns the fingerprints of the master keys this process loaded (the
+        current key first), how many data keys each one wraps, and whether a
+        re-wrap of the data keys under the current key is pending or deferred
+        (and by which direct-DB workers). A fingerprint is the first 8 bytes,
+        hex, of HMAC-SHA256(key, "solidping-kek-fingerprint-v1"): it identifies
+        a key without revealing it. Once no data key is left under a previous
+        key, that key can be removed from the configuration. Super-admin only.
+      operationId: getEncryptionStatus
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Master key status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EncryptionStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /api/mgmt/memory:
     get:
@@ -526,6 +555,95 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /api/v1/system/signing-keys:
+    get:
+      tags: [System]
+      summary: List the signing keys
+      description: >
+        Lists the keys of the two signing key rings, session keys first. The
+        session ring signs session tokens (retired keys verify for about an
+        hour); the link ring signs the links sent in mails and messages and the
+        signed file URLs (retired keys verify for up to a year). Each ring has
+        one active key; retired keys keep verifying what they signed until
+        `verifyUntil`. Never returns a secret. Super-admin only.
+      operationId: listSigningKeys
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The key ring
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SigningKeysResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/system/signing-keys/rotate:
+    post:
+      tags: [System]
+      summary: Rotate the signing keys
+      description: >
+        Makes a new key the active one in the session ring, the link ring, or
+        both (the default). The previous key is retired and keeps verifying the
+        sessions and links it signed until they have all expired, so nobody is
+        signed out. Each rotation is recorded in the audit trail of the caller's
+        current organization. Super-admin only.
+      operationId: rotateSigningKey
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: type
+          in: query
+          required: false
+          description: Rotate only this ring. Both rotate when omitted.
+          schema:
+            type: string
+            enum: [session, link]
+      responses:
+        "200":
+          description: The new active key of each rotated ring
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SigningKeyRotateResponse"
+        "400":
+          description: Unknown key type
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/system/signing-keys/{kid}:
+    delete:
+      tags: [System]
+      summary: Revoke a signing key
+      description: >
+        Deletes a key at once, for a leaked secret, whichever ring holds it.
+        Every session, link or signed URL it signed stops working. Revoking the
+        active key of a ring creates its successor first. Recorded in the audit trail of the caller's current
+        organization. Super-admin only.
+      operationId: revokeSigningKey
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: kid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Key revoked
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: No key with that id
+
   /api/v1/system/test-email:
     post:
       tags: [System]
@@ -665,6 +783,74 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+
+  /api/v1/system/audit-streams:
+    get:
+      tags: [System]
+      summary: List the server-wide audit streams
+      description: >-
+        One item per server-wide audit stream enabled by the environment
+        (`SP_OTEL_AUDIT_ENABLED`, `SP_AUDIT_SYSLOG_HOST`): its sink, its
+        categories and its delivery state. No secret and no certificate
+        content. Super-admin only.
+      operationId: listSystemAuditStreams
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Server-wide audit streams
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [sink, categories, status]
+                      properties:
+                        sink:
+                          type: string
+                          enum: [otlp, syslog]
+                        categories:
+                          type: array
+                          items:
+                            type: string
+                        status:
+                          $ref: "#/components/schemas/AuditStreamStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/system/audit-streams/{sink}/retry:
+    post:
+      tags: [System]
+      summary: Retry a server-wide audit stream now
+      description: >-
+        Makes the stream due now instead of at its backoff. Super-admin only;
+        404 when no server-wide stream of that sink is enabled.
+      operationId: retrySystemAuditStream
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: sink
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [otlp, syslog]
+      responses:
+        "204":
+          description: Retry scheduled
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /api/v1/system/usage:
     get:
@@ -1210,7 +1396,7 @@ paths:
         `preferences` sets the language and timezone the server writes this
         user's emails in, and the dashboard's availability window. Every field
         is optional (a preferences-only body is valid); an empty string clears
-        one. `400 VALIDATION_ERROR` for a locale outside en, fr, de, es, zh, pt-BR,
+        one. `400 VALIDATION_ERROR` for a locale outside en, fr, de, es, zh, ru, pt-BR,
         pt-PT (a full tag such as `fr-FR` is accepted and stored as `fr`), a timezone the
         IANA database does not know, or a dashboard window other than 24h, 7d,
         30d.
@@ -1548,7 +1734,12 @@ paths:
         for an SSO-only account (`hasPassword: false` on `/api/v1/auth/me`) it is
         ignored and this call sets the initial password, provided the session
         comes from a sign-in within the last 10 minutes (otherwise 403
-        `REAUTHENTICATION_REQUIRED`: sign in again first). All of the caller's
+        `REAUTHENTICATION_REQUIRED`: sign in again first). During a forced
+        rotation (`mustChangePassword: true` on `/api/v1/auth/me`),
+        `currentPassword` may be omitted when the session comes from a sign-in
+        within the last 10 minutes (otherwise 403 `REAUTHENTICATION_REQUIRED`:
+        send it); a `currentPassword` that is sent is still checked, and
+        impersonation sessions must always send it. All of the caller's
         *other* sessions are revoked; the calling session and any personal access
         tokens keep working. A confirmation email is sent.
         While `mustChangeEmail` is true on `/api/v1/auth/me`, the optional
@@ -1583,8 +1774,9 @@ paths:
                 $ref: "#/components/schemas/Error"
         "403":
           description: >
-            The account has no password and the session's sign-in is more than
-            10 minutes old (error code `REAUTHENTICATION_REQUIRED`), or local
+            The account has no password, or is in a forced rotation and sent no
+            `currentPassword`, and the session's sign-in is more than 10
+            minutes old (error code `REAUTHENTICATION_REQUIRED`), or local
             password login is switched off (`auth.local_login.enabled`, error
             code `LOCAL_LOGIN_DISABLED`).
           content:
@@ -1748,6 +1940,113 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /api/v1/auth/passkeys/step-up/begin:
+    post:
+      tags: [Authentication]
+      summary: Start a passkey step-up
+      description: >
+        For an organization that requires two-factor authentication, a member
+        whose only second factor is a passkey and whose session was opened
+        another way (password, LDAP, an identity provider) gets 403
+        `TWO_FACTOR_STEP_UP_REQUIRED`. This returns the WebAuthn assertion
+        options over the signed-in user's passkeys and a sealed `session` to
+        send back to `/api/v1/auth/passkeys/step-up/finish`.
+      operationId: beginPasskeyStepUp
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: WebAuthn assertion options
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  options:
+                    type: object
+                    description: PublicKeyCredentialRequestOptions, as navigator.credentials.get expects.
+                  session:
+                    type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: The credential may not open a session (a personal access token, an impersonation).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: The account has no passkey (error code `PASSKEY_NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: WebAuthn is not configured on this server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/auth/passkeys/step-up/finish:
+    post:
+      tags: [Authentication]
+      summary: Finish a passkey step-up
+      description: >
+        Verifies the passkey assertion of the signed-in user against the
+        `session` returned by `/api/v1/auth/passkeys/step-up/begin` (issued to
+        the same user, usable once) and answers a new session for the same
+        organization that proved a second factor. The previous session is
+        signed out.
+      operationId: finishPasskeyStepUp
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [session, credential]
+              properties:
+                session:
+                  type: string
+                  description: The sealed session returned by the begin call.
+                credential:
+                  type: object
+                  description: The PublicKeyCredential navigator.credentials.get returned, as JSON.
+      responses:
+        "200":
+          description: A session that proved a second factor
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          description: >
+            Not authenticated, the assertion does not verify, the session was
+            issued to another user or already used (error code
+            `PASSKEY_VERIFICATION_FAILED`), or it expired
+            (`PASSKEY_SESSION_EXPIRED`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: The credential may not open a session (a personal access token, an impersonation).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: WebAuthn is not configured on this server.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /api/v1/auth/invite/{token}:
     get:
       tags: [Authentication]
@@ -1867,6 +2166,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DeviceAuthorizationResponse"
+        "400":
+          description: >-
+            invalid_request: redirectUri, codeChallenge or clientId is not
+            accepted (redirect mode of a first-party app)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceTokenError"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -1874,6 +2181,11 @@ paths:
     post:
       tags: [Authentication]
       summary: Poll for the device authorization result (RFC 8628 token endpoint)
+      description: >-
+        With grant_type urn:ietf:params:oauth:grant-type:device_code, polls a
+        classic request. With grant_type authorization_code, exchanges the
+        one-time code a redirect-mode request received on its redirect URI,
+        with the PKCE verifier (since v0.71).
       operationId: pollDeviceToken
       requestBody:
         required: true
@@ -1892,7 +2204,7 @@ paths:
           description: >-
             RFC 6749 §5.2 error envelope carrying an RFC 8628 error code
             (authorization_pending, slow_down, expired_token, access_denied,
-            invalid_request, unsupported_grant_type)
+            invalid_request, invalid_grant, unsupported_grant_type)
           content:
             application/json:
               schema:
@@ -2073,6 +2385,137 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /api/v1/orgs/{org}/private-regions:
+    get:
+      tags: [Private locations]
+      summary: List the private regions of the organization
+      operationId: listPrivateRegions
+      description: >
+        Org admin only. Every private region (private location) of the
+        organization, with the agents that serve it and its state. Checks
+        target a private region as `@<slug>` in their regions.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+      responses:
+        "200":
+          description: The private regions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PrivateRegion"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [Private locations]
+      summary: Create a private region
+      operationId: createPrivateRegion
+      description: >
+        Org admin only. Creates an empty private region: agents enrolled
+        into it then run the checks that target `@<slug>`. Counts against
+        the maxDeportedAgents entitlement only when agents enroll.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePrivateRegionRequest"
+      responses:
+        "201":
+          description: Private region created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrivateRegion"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/orgs/{org}/private-regions/{slug}:
+    patch:
+      tags: [Private locations]
+      summary: Rename a private region
+      operationId: updatePrivateRegion
+      description: >
+        Org admin only. Changes the display name or emoji. The slug, which
+        checks reference, cannot change. Omitted fields are left unchanged.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/PrivateRegionSlugPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePrivateRegionRequest"
+      responses:
+        "200":
+          description: Private region updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrivateRegion"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Private locations]
+      summary: Delete a private region
+      operationId: deletePrivateRegion
+      description: >
+        Org admin only. Deletes the private region and its region key.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/PrivateRegionSlugPath"
+      responses:
+        "200":
+          description: Private region deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum: [deleted]
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   # Check APIs
   /api/v1/orgs/{org}/checks:
     get:
@@ -2103,18 +2546,21 @@ paths:
           in: query
           description: >-
             Comma-separated list of additional data to include: "last_result"
-            (the check's newest raw result) and "last_status_change" (when the
+            (the check's newest raw result), "last_status_change" (when the
             derived check status last changed — served from the check row
             itself, so it costs no extra query and is omitted for checks that
-            have never transitioned).
+            have never transitioned) and "discovery" (where a check promoted
+            from a listing comes from, and how it stands with its source).
           schema:
             type: string
         - name: status
           in: query
           description: >-
             Filter by derived check status. Comma-separated tokens from
-            created, up, down, validating, degraded, warning and stale
-            (e.g. "down,stale"). `stale` ("No data") is a check whose newest
+            created, up, down, validating, degraded, warning, stale and
+            disabled (e.g. "down,stale"). The live tokens only match enabled
+            checks; `disabled` matches paused checks (`enabled = false`)
+            whatever their last status. Tokens are OR-ed. `stale` ("No data") is a check whose newest
             real result is older than max(3 × period, 5 min). An unknown token
             is a 400 validation error.
           schema:
@@ -2127,6 +2573,34 @@ paths:
             type: string
             enum: ["true", "false", "all"]
             default: "false"
+        - name: sample
+          in: query
+          description: >-
+            Filter on the first-boot sample marker: "true" lists only the checks
+            the server seeded as samples, "false" only the others. Absent lists
+            both; any other value is a `VALIDATION_ERROR`.
+          schema:
+            type: string
+            enum: ["true", "false"]
+        - name: goneFromSource
+          in: query
+          description: >-
+            "true" keeps the checks promoted from a thing that is gone from the
+            source check that listed it (it missed `discovery.goneAfter`
+            listings in a row). Such a check keeps running. Absent or "false"
+            does not filter; any other value is a `VALIDATION_ERROR`.
+          schema:
+            type: string
+            enum: ["true", "false"]
+        - name: template
+          in: query
+          description: >-
+            "true" lists the check templates only. Absent or "false" leaves the
+            templates out: a template never runs and is not a monitored check.
+            Any other value is a `VALIDATION_ERROR`.
+          schema:
+            type: string
+            enum: ["true", "false"]
         - name: sort
           in: query
           description: >-
@@ -2136,12 +2610,22 @@ paths:
             derived targetHost ascending (case-sensitive, byte/codepoint order —
             e.g. "Zebra.example.com" sorts before "api.example.com"), checks
             with no targetHost last, then name ascending as a tiebreaker — lets
-            a by-host view paginate consistently server-side. Omitted keeps the
+            a by-host view paginate consistently server-side. "attention" is
+            the dashboard order, in three buckets: first the enabled checks
+            whose status is neither up nor created, most recent status change
+            first (checks without one last); then the other enabled checks;
+            then the disabled checks, whatever their stored status. The last
+            two buckets are ordered by name (else slug) without case, and uid
+            breaks every tie. The order moves while a client pages: a check
+            that changes status between two requests changes bucket, so a page
+            can repeat a row or skip one; remove duplicates by uid and reload
+            the pages to catch up. Every filter applies with every sort, and a
+            cursor only works with the sort that produced it. Omitted keeps the
             default created_at descending ordering. Any other value is a
             validation error.
           schema:
             type: string
-            enum: ["group", "targetHost"]
+            enum: ["group", "targetHost", "attention"]
       responses:
         "200":
           description: List of checks
@@ -2341,19 +2825,25 @@ paths:
       summary: Aggregate check counters for an organization
       operationId: getCheckStats
       description: >-
-        Org-wide check counters computed server-side with a single SQL
-        aggregation, so they are unaffected by the list endpoint's 100-row page
-        clamp. Scope is the same set the list endpoint shows by default:
-        non-deleted, non-internal checks. `total`, `byStatus`, `down` and
-        `hardDown` span enabled and disabled checks alike; `enabled` and
-        `disabled` partition the same set.
+        Check counters of the organization, or of the checks matching the list
+        filters (`q`, `status`, `type`, `checkGroupUid`, `labels`), computed
+        server-side with a single SQL aggregation, so they are unaffected by
+        the list endpoint's 100-row page clamp. Scope is the same set the list
+        endpoint returns for the same filters: non-deleted, non-internal
+        checks, so `total` equals the list's `pagination.total` for the same
+        parameters. `total`, `byStatus`, `down` and `hardDown` span enabled
+        and disabled checks alike; `enabled` and `disabled` partition the same
+        set. The availability fields are restricted to the matching checks
+        too; a filter that matches nothing answers `null`, never 100.
 
 
         The counters are served from a per-organization in-memory cache with a
         1-minute TTL, so they can lag a check create/delete or a status flip by
         up to that long. The availability fields are cached for 5 minutes.
         Clients needing an exact, immediately consistent count should read
-        `pagination.total` from the list endpoint instead.
+        `pagination.total` from the list endpoint instead. With a filter, the
+        counters are computed on every request and the availability is cached
+        for 5 minutes per filter.
 
 
         The availability fields fold the trailing 30 days of results and are
@@ -2377,6 +2867,51 @@ paths:
           schema:
             type: string
             example: counts
+        - name: q
+          in: query
+          required: false
+          description: >-
+            Search on the check name and slug, as on the list endpoint.
+          schema:
+            type: string
+          example: api
+        - name: status
+          in: query
+          required: false
+          description: >-
+            Filter by derived check status, as on the list endpoint
+            (comma-separated: created, up, down, validating, degraded, warning,
+            stale, disabled). An unknown token is a 400 validation error.
+          schema:
+            type: string
+          example: "down,stale"
+        - name: type
+          in: query
+          required: false
+          description: >-
+            Filter by check types (comma-separated), as on the list endpoint.
+            At most 50 values; more answers 400 VALIDATION_ERROR.
+          schema:
+            type: string
+          example: "http,tcp"
+        - name: checkGroupUid
+          in: query
+          required: false
+          description: >-
+            Keep the checks of this group and of its sub-groups; `none` keeps
+            the ungrouped checks. As on the list endpoint.
+          schema:
+            type: string
+        - name: labels
+          in: query
+          required: false
+          description: >-
+            Filter by labels (format key1:value1,key2:value2 for AND logic), as
+            on the list endpoint. At most 20 pairs; more answers 400
+            VALIDATION_ERROR.
+          schema:
+            type: string
+          example: "env:prod"
       responses:
         "200":
           description: >-
@@ -2386,6 +2921,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CheckStats"
+        "400":
+          $ref: "#/components/responses/ValidationError"
         "404":
           description: Organization not found
           content:
@@ -2434,6 +2971,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Check"
+        "409":
+          description: >-
+            `TEMPLATE_HAS_LINKED_CHECKS`: the request changes the type of a
+            check template that has linked checks
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -2441,6 +2986,10 @@ paths:
     get:
       tags: [Checks]
       summary: Get check details
+      description: >-
+        A check promoted from a listing always carries its `discovery` object
+        here: where it comes from, whether it is gone from its source, and the
+        fields a person changed.
       operationId: getCheck
       security:
         - bearerAuth: []
@@ -2536,7 +3085,11 @@ paths:
         (checks, channels, maintenance windows, status pages); cross-references
         are by check slug. Ownership of non-check rows is the `managedBy`
         column (the manifest name); `prune=true` deletes only rows owned by the
-        manifest, under one deletion cap across all kinds. Admin only.
+        manifest, under one deletion cap across all kinds. A check's
+        `knowledge` block and the `groups` array (`slug` of an existing check
+        group plus its `knowledge` block) carry the context and notes of
+        the Knowledge feature; they are upserted by scope, kind and note title, and an
+        entry absent from the manifest is left alone. Admin only.
       operationId: applyManifest
       security:
         - bearerAuth: []
@@ -2592,7 +3145,8 @@ paths:
       summary: Export every kind as one manifest
       description: >-
         The v2 export document with `checks`, `channels`, `maintenanceWindows`
-        and `statusPages`, a starting point for `sp apply`. Channel secrets are
+        and `statusPages`, a starting point for `sp apply`, with the knowledge
+        of each check (`knowledge`) and check group (`groups`). Channel secrets are
         never exported (`secrets: stripped`). Admin only.
       operationId: exportManifest
       security:
@@ -2807,6 +3361,465 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/orgs/{org}/checks/{checkUid}/template:
+    post:
+      tags: [Checks]
+      summary: Save a check as a template
+      description: >-
+        Creates a template from the check: a copy with no secret (declared
+        secrets are emptied, a JavaScript check keeps the keys of its `secrets`
+        map with empty values), disabled, labelled `solidping-template:
+        private`. Connections are not copied. The source check is not touched
+        and keeps running. Refused for a template (409), an internal check, a
+        passive check whose config the server mints (heartbeat, inbound email)
+        and a browser-sealed check (400). A template never runs.
+      operationId: saveCheckAsTemplate
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/CheckUidPath"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveAsTemplateRequest"
+      responses:
+        "201":
+          description: Template created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Check"
+        "400":
+          description: >-
+            `VALIDATION_ERROR` naming the field: an invalid template reference,
+            `linked` refused, a reserved label, a check that cannot be a
+            template, a `document` that is not a template document, or a
+            `hash` that does not match it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The check is already a template
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/orgs/{org}/checks/{checkUid}/template/linked:
+    get:
+      tags: [Checks]
+      summary: List the checks linked to a template
+      description: >-
+        The checks that carry `solidping-template-linked` pointing at this
+        template, in the organizations the caller is a member of, each with
+        its state: `upToDate` when its `solidping-template-hash` equals the
+        template's current hash, `behind` otherwise. `hiddenCount` counts the
+        linked checks in organizations the caller is not a member of; nothing
+        else is said about them. 404 when the check is not a template.
+      operationId: listTemplateLinkedChecks
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/CheckUidPath"
+      responses:
+        "200":
+          description: The linked checks
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LinkedChecksResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/orgs/{org}/checks/{checkUid}/template/propagate:
+    post:
+      tags: [Checks]
+      summary: Update the checks linked to a template
+      description: >-
+        Plans (`?dryRun=true`) or applies the update of the checks linked to
+        the template. A template owns its type, config and period; everything
+        else belongs to each check. Each check gets a three-way merge per
+        config path: what the template changed since the check was last
+        updated from it is taken, unless the check changed the same path to
+        another value (a conflict: the check keeps its value). Secrets are
+        never touched. A check whose base version cannot be found is
+        `needsReview`: it is updated only when listed in `checkUids`, taking
+        the template's value everywhere but its target fields and, for a
+        JavaScript check, the `env` entries it already has. A check is updated
+        only when the caller may edit it in its own organization (`skipped`,
+        reason `noAccess`, otherwise). Each update goes through the normal
+        update path and records a version with origin `apply` and reason
+        `updated from template <org>/<slug>`; a check whose merged config is
+        invalid comes back `failed` and the others still apply. Safe to
+        repeat: an up to date check is `none`.
+      operationId: propagateTemplate
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/CheckUidPath"
+        - name: dryRun
+          in: query
+          description: '"true" returns the plan and writes nothing.'
+          schema:
+            type: string
+            enum: ["true", "false"]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PropagateTemplateRequest"
+      responses:
+        "200":
+          description: The plan, or what was done per check
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TemplatePropagationResult"
+        "400":
+          description: "`VALIDATION_ERROR`: `dryRun` is neither true nor false"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/orgs/{org}/checks/{checkUid}/template-link:
+    delete:
+      tags: [Checks]
+      summary: Detach a check from its template
+      description: >-
+        Turns `solidping-template-linked` into `solidping-template-source` with
+        the same value: the check is a copy from then on and no update of the
+        template reaches it. The hash label stays. 409 when the check is not
+        linked to a template.
+      operationId: detachTemplateLink
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/CheckUidPath"
+      responses:
+        "200":
+          description: The detached check
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Check"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The check is not linked to a template
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/orgs/{org}/checks/{checkUid}/template/visibility:
+    put:
+      tags: [Checks]
+      summary: Set who can read a check template
+      description: >-
+        `private` (members of its organization), `link` (anyone with its
+        address, without signing in, listed nowhere) or `listed` (as `link`,
+        and returned by `GET /api/v1/check-templates`). Organization admin;
+        `listed` needs a super admin (403 otherwise). Refused on a check that
+        is not a template (409), in a demo session, and when the operator
+        turned sharing off (403 `TEMPLATE_SHARING_DISABLED`), except to go
+        back to `private`. Each change writes a
+        `check.template_visibility_changed` event with the old and the new
+        value. Going back to `private` takes effect at once; it does not
+        recall the copies already made.
+      operationId: setTemplateVisibility
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/CheckUidPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [visibility]
+              properties:
+                visibility:
+                  type: string
+                  enum: [private, link, listed]
+      responses:
+        "200":
+          description: The template
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Check"
+        "400":
+          description: "`VALIDATION_ERROR` on `visibility`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: >-
+            Not an admin, `listed` without a super admin, a demo session, or
+            `TEMPLATE_SHARING_DISABLED`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The check is not a template
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/orgs/{org}/checks/{checkUid}/template/document:
+    get:
+      tags: [Checks]
+      summary: Download a check template as a file
+      description: >-
+        The template as a template document (the shape of the public read),
+        for any member of its organization, whatever its visibility, with
+        `Content-Disposition: attachment; filename="<slug>.template.json"`.
+        Served from anywhere over https, the file is a template address for
+        `POST /check-templates/resolve` on any instance.
+      operationId: downloadTemplateDocument
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/CheckUidPath"
+      responses:
+        "200":
+          description: The template document
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TemplateDocument"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The check is not a template
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/orgs/{org}/check-templates/{slug}:
+    get:
+      tags: [Checks]
+      summary: Read a shared check template
+      description: >-
+        No auth. A template set to `link` or `listed`, as an export document
+        holding that one check (`secrets: stripped`, no labels, group,
+        regions, placement, channels or dependencies) plus a `template`
+        object. Any other check, a `private` template, and everything when
+        the operator turned sharing off answer the same 404. CORS open,
+        `Cache-Control: public, max-age=60`.
+      operationId: getSharedTemplate
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The template document
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TemplateDocument"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/check-templates:
+    get:
+      tags: [Checks]
+      summary: List the listed check templates of this instance
+      description: >-
+        No auth. The templates set to `listed`. 404 when the operator turned
+        sharing off. CORS open, `Cache-Control: public, max-age=60`.
+      operationId: listSharedTemplates
+      security: []
+      parameters:
+        - name: q
+          in: query
+          description: Matches the name, slug or description (case-insensitive).
+          schema:
+            type: string
+        - name: type
+          in: query
+          description: Only this check type.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: At most this many (default 50, at most 200).
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: The listed templates
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/TemplateDocumentMeta"
+        "400":
+          description: "`VALIDATION_ERROR` on `limit`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/orgs/{org}/check-templates/resolve:
+    post:
+      tags: [Checks]
+      summary: Read a check template for review
+      description: >-
+        Reads a template and creates nothing. `source` is `<org>/<slug>` (a
+        template of this instance the caller is a member of, or one shared by
+        link) or an https URL, fetched by the server: the host is checked by
+        the egress policy before the request and on every redirect (3 at
+        most), 10 s, 256 KiB, JSON or YAML, exactly one check. `document` is a
+        pasted document (an object, or a string holding JSON or YAML), for an
+        instance without outbound access; `ref` is then empty. `hash` is the
+        TemplateHash computed here, never read from the document. Unknown
+        fields in a document are refused. Same role as creating a check.
+      operationId: resolveTemplate
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                source:
+                  type: string
+                  example: https://solidping.io/api/v1/orgs/acme/check-templates/keycloak-login
+                document:
+                  description: A template document, or a string holding one.
+      responses:
+        "200":
+          description: The template, for review
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [document, template]
+                properties:
+                  document:
+                    $ref: "#/components/schemas/TemplateDocument"
+                  template:
+                    $ref: "#/components/schemas/TemplateDocumentMeta"
+        "400":
+          description: >-
+            `VALIDATION_ERROR` on `source` (not https, refused by the egress
+            policy, not reachable, too large) or `document` (not a template
+            document, or not exactly one check)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/orgs/{org}/checks/from-template:
+    post:
+      tags: [Checks]
+      summary: Create a check from a template
+      description: >-
+        Creates a check from the template `template`: `<org>/<slug>` on this
+        instance (a template of an organization the caller is a member of, or
+        one shared by link, which is copied, never linked), or an https URL
+        with the `document` and `hash` returned by
+        `POST /check-templates/resolve`. The server recomputes the hash of the
+        document it receives, refuses a mismatch, and does not fetch it
+        again; without `template`, a `document` is a pasted one. A template
+        that does not exist and one the caller cannot read both answer 404. Type and period come from the template; `config` is merged
+        over the template's config (objects key by key, scalars and arrays
+        replaced), so the body carries what differs: the target, the `env`
+        values, the secrets. The other fields are the create fields, with the
+        same validation, quota and rules. The server writes the labels
+        `solidping-template-linked` (when `linked`, the default for a template
+        of the caller's own organization) or `solidping-template-source`, and
+        `solidping-template-hash`.
+      operationId: createCheckFromTemplate
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCheckFromTemplateRequest"
+      responses:
+        "201":
+          description: Check created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Check"
+        "400":
+          description: >-
+            `VALIDATION_ERROR` naming the field: an invalid template reference,
+            `linked` refused, a reserved label, or a check that cannot be a
+            template
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "402":
+          description: The MaxChecks quota is reached
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -3240,6 +4253,50 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
+  /api/v1/orgs/{org}/checks/js/allowed-hosts:
+    post:
+      tags: [Checks]
+      summary: Propose the allowed hosts of a js script
+      description: >-
+        Lists the hosts a js script contacts (URL literals, literal socket hosts, and the
+        hosts of the env values it reads) as an `allowedHosts` proposal. A host that is the
+        host of an env value is given as `env:KEY`. Nothing runs.
+      operationId: suggestJSAllowedHosts
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [script]
+              properties:
+                script:
+                  type: string
+                env:
+                  type: object
+                  additionalProperties:
+                    type: string
+      responses:
+        "200":
+          description: The proposed list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowedHosts]
+                properties:
+                  allowedHosts:
+                    type: array
+                    items:
+                      type: string
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /api/v1/orgs/{org}/checks/test-run:
     post:
       tags: [Checks]
@@ -3285,6 +4342,15 @@ paths:
                     timeout:
                       type: string
                       description: A Go duration, at most 30s (the default).
+                    allowedHosts:
+                      type: array
+                      maxItems: 50
+                      items:
+                        type: string
+                      description: >-
+                        Holds the run to these hosts, as the saved check would be: host names,
+                        `*.acme.com` wildcards and `env:KEY` entries (the host of the URL in
+                        `env.KEY`). A call to another host fails the run.
       responses:
         "200":
           description: The run's outcome
@@ -3422,7 +4488,9 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: The check has no scheduled run (it is disabled)
+          description: >-
+            The check has no scheduled run (it is disabled), or it is a
+            template (`TEMPLATE_CANNOT_RUN`), which never runs
           content:
             application/json:
               schema:
@@ -3479,7 +4547,9 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: The check has no scheduled run (it is disabled)
+          description: >-
+            The check has no scheduled run (it is disabled), or it is a
+            template (`TEMPLATE_CANNOT_RUN`), which never runs
           content:
             application/json:
               schema:
@@ -3584,6 +4654,350 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/orgs/{org}/knowledge:
+    get:
+      tags: [Knowledge]
+      summary: List knowledge entries
+      description: |
+        Lists the live context and notes of the organization, newest first. With `scopeType`
+        (and `scopeUid` for a group or a check) only that scope's entries are listed, and the
+        answer says whether the caller may edit that scope (`canEdit`, `readOnlyReason`).
+      operationId: listKnowledge
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - name: scopeType
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [org, group, check]
+        - name: scopeUid
+          in: query
+          required: false
+          description: UID or slug of the group or check. Ignored for `org`.
+          schema:
+            type: string
+        - name: kind
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [context, note, runbook]
+        - name: unvalidated
+          in: query
+          required: false
+          description: Only the active notes an AI agent wrote that nobody validated yet.
+          schema:
+            type: boolean
+        - name: incidentUid
+          in: query
+          required: false
+          description: Only the notes an AI agent wrote on the incident's check, its groups or the organization while the incident ran.
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [active, archived]
+      responses:
+        "200":
+          description: Knowledge entries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    post:
+      tags: [Knowledge]
+      summary: Write a context or a note
+      description: |
+        Creates the context of a scope (one per scope) or a note. Writing on a group or a check
+        needs the user role or a team with the edit right on the group; writing on the
+        organization needs the admin role. A body holding a secret format (private key, token,
+        AWS access key id) is refused with `VALIDATION_ERROR` naming the line.
+      operationId: createKnowledge
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KnowledgeCreateRequest"
+      responses:
+        "201":
+          description: Entry created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/orgs/{org}/knowledge/{uid}:
+    get:
+      tags: [Knowledge]
+      summary: Get a knowledge entry
+      operationId: getKnowledge
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/KnowledgeUidPath"
+      responses:
+        "200":
+          description: Knowledge entry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Knowledge]
+      summary: Change a knowledge entry
+      description: |
+        Changes the title, body, fields or status. A change of the title, body or fields is a new
+        version; the previous one is kept (the 50 latest). `status: archived` archives the entry.
+      operationId: updateKnowledge
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/KnowledgeUidPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/KnowledgeUpdateRequest"
+      responses:
+        "200":
+          description: Entry changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Knowledge]
+      summary: Delete a knowledge entry
+      operationId: deleteKnowledge
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/KnowledgeUidPath"
+      responses:
+        "204":
+          description: Entry deleted
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/orgs/{org}/knowledge/{uid}/versions:
+    get:
+      tags: [Knowledge]
+      summary: List the versions of a knowledge entry
+      description: The current version first, then the kept previous ones, newest first.
+      operationId: listKnowledgeVersions
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/KnowledgeUidPath"
+      responses:
+        "200":
+          description: Versions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/KnowledgeVersion"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/orgs/{org}/knowledge/{uid}/revert:
+    post:
+      tags: [Knowledge]
+      summary: Revert a knowledge entry
+      description: Writes an earlier version again, as a new version.
+      operationId: revertKnowledge
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/KnowledgeUidPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version:
+                  type: integer
+                  description: Version to write again.
+      responses:
+        "200":
+          description: Entry reverted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/orgs/{org}/knowledge/{uid}/validate:
+    post:
+      tags: [Knowledge]
+      summary: Validate an agent's note
+      description: |
+        Marks a note an AI agent wrote as read and kept. Needs the edit right on its scope.
+        Records `knowledge.validated`.
+      operationId: validateKnowledge
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/KnowledgeUidPath"
+      responses:
+        "200":
+          description: Note validated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/orgs/{org}/knowledge/trigger-matches:
+    post:
+      tags: [Knowledge]
+      summary: Checks a runbook trigger matches
+      description: |
+        Lists the checks of a scope whose type and labels match a trigger. The failure reason
+        and the event are matched when an incident opens.
+      operationId: knowledgeTriggerMatches
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scopeType]
+              properties:
+                scopeType:
+                  type: string
+                  enum: [org, group, check]
+                scopeUid:
+                  type: string
+                trigger:
+                  $ref: "#/components/schemas/KnowledgeTrigger"
+      responses:
+        "200":
+          description: Matching checks
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeTriggerMatchResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/orgs/{org}/checks/{check}/context:
+    get:
+      tags: [Knowledge]
+      summary: Effective context of a check
+      description: |
+        The text an AI agent (or a human on call) reads about a check: the organization's context,
+        each group from the top, the check's, the active notes, the contexts of its hard
+        dependencies and its last resolved incidents, cut to a 32 KB budget. The same text goes in
+        the A2A handoff and the MCP tool `get_ops_context`.
+      operationId: getCheckContext
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - name: check
+          in: path
+          required: true
+          description: Check UID or slug
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Effective context
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeContext"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
 
@@ -4435,7 +5849,10 @@ paths:
             rows (hour/day/month) from the stored duration_avg/duration_p95/
             duration_p50 columns; all are absent on raw rows, which don't
             store them. durationP50Ms is also absent on rollups that predate
-            the column.
+            the column. failureReason is a one-line cause of a failed raw
+            result (derived from the output error, else its message, else
+            "HTTP <status_code>", else the status); absent on rollups and
+            non-failing rows.
           schema:
             type: string
           example: "metrics,output,durationMs,region"
@@ -4992,6 +6409,35 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/IncidentDetail"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/orgs/{org}/incidents/{uid}/context:
+    get:
+      tags: [Knowledge]
+      summary: Effective context of an incident
+      description: The effective context of the incident's check (see getCheckContext), the incident itself left out of the recent incidents.
+      operationId: getIncidentContext
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - name: uid
+          in: path
+          required: true
+          description: Incident UID
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Effective context
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KnowledgeContext"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
@@ -6041,6 +7487,158 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /api/v1/orgs/{org}/channels/{uid}/audit-stream/test:
+    post:
+      tags: [Channels]
+      summary: Send a synthetic audit event through the audit stream
+      description: >-
+        Sends one synthetic `integration.audit_stream.test` event through the audit sink of the integration, synchronously, with the caller as actor. The event is not written to the trail. Works whether or not the stream is enabled, so an admin can test before enabling. Always 200; inspect `success`. Admin only; 400 for a type that cannot stream.
+      operationId: testAuditStream
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/ChannelUidPath"
+      responses:
+        "200":
+          description: Test delivery outcome
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelTestResult"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/orgs/{org}/channels/{uid}/audit-stream/retry:
+    post:
+      tags: [Channels]
+      summary: Retry the audit stream now
+      description: >-
+        Makes the audit stream due now instead of at its backoff. Admin only; 404 when the integration has no stream.
+      operationId: retryAuditStream
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/ChannelUidPath"
+      responses:
+        "204":
+          description: Retry scheduled
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/orgs/{org}/channels/{uid}/audit-stream/skip:
+    post:
+      tags: [Channels]
+      summary: Skip the backlog of the audit stream
+      description: >-
+        Moves the cursor of the audit stream to now: the pending events are not delivered. Records `integration.audit_stream.skipped` (reason `admin`, `from`, `to`, `skipped_count`), which the receiver gets next. The only way an event is ever not delivered on purpose. Admin only; 404 when the integration has no stream.
+      operationId: skipAuditStream
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/ChannelUidPath"
+      responses:
+        "204":
+          description: Backlog skipped
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/orgs/{org}/integrations/{uid}/audit-stream/test:
+    post:
+      tags: [Channels]
+      summary: Send a synthetic audit event through the audit stream
+      description: >-
+        Sends one synthetic `integration.audit_stream.test` event through the audit sink of the integration, synchronously, with the caller as actor. The event is not written to the trail. Works whether or not the stream is enabled, so an admin can test before enabling. Always 200; inspect `success`. Admin only; 400 for a type that cannot stream.
+      operationId: testAuditStreamViaIntegrations
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/ChannelUidPath"
+      responses:
+        "200":
+          description: Test delivery outcome
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChannelTestResult"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/orgs/{org}/integrations/{uid}/audit-stream/retry:
+    post:
+      tags: [Channels]
+      summary: Retry the audit stream now
+      description: >-
+        Makes the audit stream due now instead of at its backoff. Admin only; 404 when the integration has no stream.
+      operationId: retryAuditStreamViaIntegrations
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/ChannelUidPath"
+      responses:
+        "204":
+          description: Retry scheduled
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/orgs/{org}/integrations/{uid}/audit-stream/skip:
+    post:
+      tags: [Channels]
+      summary: Skip the backlog of the audit stream
+      description: >-
+        Moves the cursor of the audit stream to now: the pending events are not delivered. Records `integration.audit_stream.skipped` (reason `admin`, `from`, `to`, `skipped_count`), which the receiver gets next. The only way an event is ever not delivered on purpose. Admin only; 404 when the integration has no stream.
+      operationId: skipAuditStreamViaIntegrations
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/ChannelUidPath"
+      responses:
+        "204":
+          description: Backlog skipped
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/v1/orgs/{org}/integrations/a2a/resolve-card:
     post:
       tags: [Channels]
@@ -6111,6 +7709,182 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/orgs/{org}/integrations/{uid}/agent-tokens:
+    get:
+      tags: [Channels]
+      summary: List the tokens of an AI agent integration
+      description: |
+        The MCP tokens of the service account of an AI agent (A2A) integration. Admin only.
+      operationId: listAgentTokens
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/ChannelUidPath"
+      responses:
+        "200":
+          description: Agent tokens
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentTokenList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [Channels]
+      summary: Create an AI agent token
+      description: |
+        Creates an MCP token for the service account of an AI agent (A2A) integration, with the
+        `mcp:read` and `knowledge:write` scopes. The account is created on the first token; it
+        cannot log in and is refused on the REST API. The token is shown once. Admin only.
+      operationId: createAgentToken
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/ChannelUidPath"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+      responses:
+        "201":
+          description: Token created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentTokenCreated"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/orgs/{org}/integrations/{uid}/agent-tokens/{tokenUid}:
+    delete:
+      tags: [Channels]
+      summary: Revoke an AI agent token
+      operationId: revokeAgentToken
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/ChannelUidPath"
+        - name: tokenUid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Token revoked
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/orgs/{org}/channels/{uid}/agent-tokens:
+    get:
+      tags: [Channels]
+      summary: List the tokens of an AI agent integration (channels alias)
+      description: |
+        The MCP tokens of the service account of an AI agent (A2A) integration. Admin only.
+      operationId: listAgentTokensViaChannel
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/ChannelUidPath"
+      responses:
+        "200":
+          description: Agent tokens
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentTokenList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [Channels]
+      summary: Create an AI agent token (channels alias)
+      description: |
+        Creates an MCP token for the service account of an AI agent (A2A) integration, with the
+        `mcp:read` and `knowledge:write` scopes. The account is created on the first token; it
+        cannot log in and is refused on the REST API. The token is shown once. Admin only.
+      operationId: createAgentTokenViaChannel
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/ChannelUidPath"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+      responses:
+        "201":
+          description: Token created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentTokenCreated"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/orgs/{org}/channels/{uid}/agent-tokens/{tokenUid}:
+    delete:
+      tags: [Channels]
+      summary: Revoke an AI agent token (channels alias)
+      operationId: revokeAgentTokenViaChannel
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/ChannelUidPath"
+        - name: tokenUid
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Token revoked
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
 
@@ -6588,8 +8362,8 @@ paths:
         period (ISO 27001 A.5.18, A.5.24 to A.5.27, A.5.30, A.8.15, A.8.16,
         A.8.32): `README.html`, `availability.html`, `incidents.csv`,
         `incidents.html`, `postmortems/<incident-uid>.md`, `audit-log.csv` (the
-        audit log export), `changes.csv`, `inventory.csv`, `access-review.csv`
-        and, last, `manifest.json` with the size and SHA-256 of every other
+        audit log export), `changes.csv`, `inventory.csv`, `access-review.csv`,
+        `coverage.csv` (the monitoring coverage report) and, last, `manifest.json` with the size and SHA-256 of every other
         file. `from` is inclusive and `to` exclusive (clamped to now), at most
         366 days apart. Check targets are sanitized (userinfo removed, query
         values replaced with `REDACTED`) and configs are never included. The
@@ -6633,6 +8407,205 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{org}/evidence:
+    get:
+      tags: [Events]
+      summary: Evidence API index
+      description: >-
+        Org admin only. Lists the resources of the evidence API with their
+        URLs, the audit log retention and the server version. Readable with a
+        session, an admin personal access token or a read-only evidence token
+        (a PAT created with `scopes: ["evidence:read"]`, which reaches only the
+        evidence API and works while its creator is an admin of the
+        organization). Reading records no audit event.
+      operationId: getEvidenceIndex
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+      responses:
+        "200":
+          description: The index
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvidenceIndex"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{org}/evidence/inventory:
+    get:
+      tags: [Events]
+      summary: Evidence API, check inventory
+      description: >-
+        Org admin only. The rows of `inventory.csv` of the evidence pack, as
+        JSON: every check as it is now, with its sanitized target (userinfo
+        removed, query values replaced with `REDACTED`), never its
+        configuration, plus the effective routing of each enabled check from
+        the monitoring coverage. Reading records no audit event.
+      operationId: getEvidenceInventory
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+      responses:
+        "200":
+          description: The checks
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvidenceInventoryResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{org}/evidence/incidents:
+    get:
+      tags: [Events]
+      summary: Evidence API, incidents of a period
+      description: >-
+        Org admin only. The rows of `incidents.csv` of the evidence pack, as
+        JSON, oldest first, paginated, with a `summary` of the whole period
+        (count, median and p90 time to acknowledge and to resolve). Post-mortems
+        are not served here. Reading records no audit event.
+      operationId: getEvidenceIncidents
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/EvidenceFrom"
+        - $ref: "#/components/parameters/EvidenceTo"
+        - $ref: "#/components/parameters/EvidenceTimezone"
+        - name: limit
+          in: query
+          description: Page size, default 100, at most 1000
+          schema:
+            type: integer
+        - name: cursor
+          in: query
+          description: The `pagination.cursor` of the previous page
+          schema:
+            type: string
+      responses:
+        "200":
+          description: One page of incidents
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvidenceIncidentsResponse"
+        "400":
+          description: Missing or invalid `from`, `to`, `timezone`, `limit` or `cursor`, or a period over 366 days
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{org}/evidence/changes:
+    get:
+      tags: [Events]
+      summary: Evidence API, changes of a period
+      description: >-
+        Org admin only. The rows of `changes.csv` of the evidence pack, as
+        JSON: the check versions created in the period, then the maintenance
+        windows overlapping it. Reading records no audit event.
+      operationId: getEvidenceChanges
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/EvidenceFrom"
+        - $ref: "#/components/parameters/EvidenceTo"
+        - $ref: "#/components/parameters/EvidenceTimezone"
+      responses:
+        "200":
+          description: The changes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvidenceChangesResponse"
+        "400":
+          description: Missing or invalid `from`, `to`, `timezone`, `limit` or `cursor`, or a period over 366 days
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{org}/evidence/availability:
+    get:
+      tags: [Events]
+      summary: Evidence API, availability and SLO attainment of a period
+      description: >-
+        Org admin only. The per-check table and the SLO table of
+        `availability.html` of the evidence pack, as JSON, from the same
+        report builder. Reading records no audit event.
+      operationId: getEvidenceAvailability
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - $ref: "#/components/parameters/EvidenceFrom"
+        - $ref: "#/components/parameters/EvidenceTo"
+        - $ref: "#/components/parameters/EvidenceTimezone"
+      responses:
+        "200":
+          description: The availability tables
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvidenceAvailabilityResponse"
+        "400":
+          description: Missing or invalid `from`, `to`, `timezone`, `limit` or `cursor`, or a period over 366 days
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/orgs/{org}/evidence/tokens:
+    get:
+      tags: [Events]
+      summary: List the organization's evidence tokens
+      description: >-
+        Org admin only. The live evidence tokens of every member of the
+        organization (name, owner, created, last used, expiry), metadata only,
+        never a token value. Not readable with an evidence token.
+      operationId: listEvidenceTokens
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+      responses:
+        "200":
+          description: The evidence tokens
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvidenceTokensResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -6873,6 +8846,82 @@ paths:
                 type: string
         "400":
           description: Unknown `format`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/orgs/{org}/monitoring-coverage:
+    get:
+      tags: [Members]
+      summary: Monitoring coverage report
+      description: >-
+        Which checks would alert nobody (SOC 2 CC7.2, ISO 27001 A.5.24, A.8.16).
+        Four sections. As of now (a snapshot): `checks`, the routing of every
+        enabled check (`paged` when its effective policy reaches a person,
+        `channel_only` when nobody is paged but a channel gets the alert,
+        `none` when nobody is alerted); `policies`, the gaps of every live
+        escalation policy; `members`, whether a policy reaches each member
+        (channel types only, never a contact value). Over the period:
+        `disabledChecks`, how long each check stayed disabled, read from its
+        versions (only the last 100 are kept per check: `historyTruncated`
+        marks a check whose time before its oldest kept version is not
+        counted; a check deleted during the period is not listed). `from`,
+        `to` and `timezone` follow the evidence pack (366 days at most, `to`
+        clamped to now) and default to the last 90 days. `section` returns
+        the period, the summary and that one list. `format=csv` returns the
+        whole report as the `coverage.csv` file of the evidence pack, byte for
+        byte. Reading the report is not an audit event. Admin only.
+      operationId: getMonitoringCoverage
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - name: from
+          in: query
+          description: Start of the period (RFC 3339 timestamp or plain date), inclusive. Default 90 days before `to`
+          schema:
+            type: string
+        - name: to
+          in: query
+          description: End of the period (RFC 3339 timestamp or plain date), exclusive, clamped to now. Default now
+          schema:
+            type: string
+        - name: timezone
+          in: query
+          description: IANA time zone that reads plain dates (default UTC)
+          schema:
+            type: string
+        - name: section
+          in: query
+          description: Return only this list (with the period and the summary)
+          schema:
+            type: string
+            enum: [checks, policies, members, disabledChecks]
+        - name: format
+          in: query
+          description: "`json` (default) or `csv`: the `coverage.csv` of the evidence pack (`section` is ignored)"
+          schema:
+            type: string
+            enum: [json, csv]
+      responses:
+        "200":
+          description: The report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MonitoringCoverageReport"
+            text/csv:
+              schema:
+                type: string
+        "400":
+          description: Invalid `from`, `to`, `timezone`, `section` or `format`, `from` not before `to`, or a period over 366 days
           content:
             application/json:
               schema:
@@ -7468,169 +9517,6 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
-  /api/v1/orgs/{org}/discovery/types:
-    get:
-      tags: [Discovery]
-      summary: List registered discovery types
-      description: Returns the discovery types (lan, freebox, …) available to drive a scan, so a client can build its type picker without hard-coding the set.
-      operationId: listDiscoveryTypes
-      security:
-        - bearerAuth: []
-      parameters:
-        - $ref: "#/components/parameters/OrgPath"
-      responses:
-        "200":
-          description: Registered discovery types
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/DiscoveryType"
-
-  /api/v1/orgs/{org}/discovery/scans:
-    get:
-      tags: [Discovery]
-      summary: List discovery scans
-      operationId: listDiscoveryScans
-      security:
-        - bearerAuth: []
-      parameters:
-        - $ref: "#/components/parameters/OrgPath"
-      responses:
-        "200":
-          description: List of scans (one entry per user-initiated scan; fan-out child chunks are omitted)
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/DiscoveryScan"
-    post:
-      tags: [Discovery]
-      summary: Start a discovery scan
-      description: |
-        Admin only. The generic body is `{type, parameters}`; the discovery-type
-        registry validates the parameters and resolves the job to enqueue. For LAN,
-        parameters are `{cidrs, ports?, concurrency?, timeout?}`; for Freebox,
-        `{channelUid}`; for Container, `{hosts, timeout?}` where each host is a
-        Docker-compatible endpoint (`unix://` or `tcp://`); for Kubernetes,
-        `{clusterUid, namespaces?, timeout?}` where `clusterUid` references a
-        stored Kubernetes cluster connection (empty `namespaces` scans every
-        visible namespace).
-
-        A `lan` scan may carry a top-level `region` (one of the organization's
-        private regions, `@slug`): the region's agents run it, never the
-        server. It needs an admin membership of the organization (no super
-        admin bypass, refused under impersonation), a live agent of that
-        region whose operator enabled discovery, at most 32 ports, and room in
-        the organization's daily agent address quota.
-      operationId: startDiscoveryScan
-      security:
-        - bearerAuth: []
-      parameters:
-        - $ref: "#/components/parameters/OrgPath"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/StartDiscoveryScanRequest"
-      responses:
-        "201":
-          description: Scan started
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: "#/components/schemas/DiscoveryScan"
-                  progress:
-                    $ref: "#/components/schemas/DiscoveryScanProgress"
-        "400":
-          description: Unknown discovery type (DISCOVERY_UNKNOWN_TYPE)
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          description: The referenced Kubernetes cluster connection was not found (KUBERNETES_CLUSTER_NOT_FOUND)
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "409":
-          description: A scan of this type is already running (DISCOVERY_ALREADY_RUNNING), or a Freebox channel is not paired (FREEBOX_NOT_GRANTED)
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "422":
-          description: >-
-            Invalid parameters (DISCOVERY_INVALID_PARAMETERS), range too large
-            (DISCOVERY_RANGE_TOO_LARGE), a region on a non-lan type
-            (VALIDATION_ERROR), no live agent of the region runs discovery
-            (DISCOVERY_REGION_UNAVAILABLE), or the daily agent address quota
-            is spent (DISCOVERY_QUOTA_EXCEEDED)
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-  /api/v1/orgs/{org}/discovery/scans/{jobUid}:
-    get:
-      tags: [Discovery]
-      summary: Get a discovery scan with progress
-      description: Returns the scan job plus a uniform progress block for every scan type (chunked scans roll up their children; non-chunked scans report totalChunks=1).
-      operationId: getDiscoveryScan
-      security:
-        - bearerAuth: []
-      parameters:
-        - $ref: "#/components/parameters/OrgPath"
-        - $ref: "#/components/parameters/ScanJobUidPath"
-      responses:
-        "200":
-          description: Scan with progress
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: "#/components/schemas/DiscoveryScan"
-                  progress:
-                    $ref: "#/components/schemas/DiscoveryScanProgress"
-        "404":
-          $ref: "#/components/responses/NotFound"
-
-  /api/v1/orgs/{org}/discovery/scans/{jobUid}/cancel:
-    post:
-      tags: [Discovery]
-      summary: Cancel a discovery scan
-      description: Admin only. Cancels the scan and drops every pending fan-out child chunk. Children already running finish naturally.
-      operationId: cancelDiscoveryScan
-      security:
-        - bearerAuth: []
-      parameters:
-        - $ref: "#/components/parameters/OrgPath"
-        - $ref: "#/components/parameters/ScanJobUidPath"
-      responses:
-        "204":
-          description: Scan cancelled
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-
   /api/v1/orgs/{org}/discovery/checks:
     get:
       tags: [Discovery]
@@ -7643,7 +9529,7 @@ paths:
         - $ref: "#/components/parameters/OrgPath"
         - name: jobUid
           in: query
-          description: Filter to one scan's checks
+          description: Filter to the checks of one past scan (scans were removed in v0.73.0; their rows stay)
           schema:
             type: string
         - name: group
@@ -7661,6 +9547,21 @@ paths:
           description: Filter by promotion state
           schema:
             type: boolean
+        - name: sourceCheckUid
+          in: query
+          description: The rows a check with discovery on found. Admin only.
+          schema:
+            type: string
+        - name: fromScans
+          in: query
+          description: When true, only the rows of past scans (found by no check). Discovery scans were removed in v0.73.0; their rows stay promotable and dismissable.
+          schema:
+            type: boolean
+        - name: state
+          in: query
+          description: Comma-separated states to return (new, promoted, dismissed, gone). Default new,promoted,gone, so a dismissed row stays hidden.
+          schema:
+            type: string
       responses:
         "200":
           description: Discovered checks
@@ -7713,7 +9614,10 @@ paths:
       description: |
         Admin only. Creates one real check per referenced discovered-check row
         (config/name/slug already on the row; `overrides` may adjust name/period).
-        Created checks are labelled `auto-discovery: true` and `discovery-job: <jobUid>`.
+        Created checks are labelled `auto-discovery: true` and `discovery-job: <jobUid>`
+        (`discovery-source: <checkUid>` for a row a check found). A row a check
+        found gets a hard dependency on that check when its relation is
+        `depends` or `through`; `relations` turns a `depends` row autonomous.
       operationId: promoteDiscoveredChecks
       security:
         - bearerAuth: []
@@ -7747,11 +9651,151 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "422":
+          description: A relation override other than autonomous over a depends row, or a row of a region the org no longer has
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/orgs/{org}/discovery/checks/{uid}/restore:
+    post:
+      tags: [Discovery]
+      summary: Restore a dismissed discovered check
+      description: Admin only. Clears the dismissal, so the row is suggested again.
+      operationId: restoreDiscoveredCheck
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - name: uid
+          in: path
+          required: true
+          description: Discovered check UID
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The restored row
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/DiscoveredCheck"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The row is not dismissed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/orgs/{org}/discovery/sources:
+    get:
+      tags: [Discovery]
+      summary: List the checks with discovery on
+      description: Admin only. Each check with discovery on, its listing state per region and the count of its rows by state.
+      operationId: listDiscoverySources
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - name: checkUid
+          in: query
+          description: Only this check
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Discovery sources
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/DiscoverySource"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/orgs/{org}/checks/{checkUid}/discovery/run:
+    post:
+      tags: [Discovery]
+      summary: List what a check's target holds now
+      description: |
+        Admin only. "Discover now": starts a listing in every region of the
+        check, or in the one named, whatever the discovery period. Such a
+        listing refreshes what is seen and counts no miss.
+      operationId: runCheckDiscovery
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - name: checkUid
+          in: path
+          required: true
+          description: Check UID or slug
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                region:
+                  type: string
+                  description: Only this region of the check ("" for a check without a region)
+      responses:
+        "202":
+          description: The outcome per region
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        region:
+                          type: string
+                        started:
+                          type: boolean
+                        reason:
+                          type: string
+                          description: Why no listing started (listing_active, no_capable_worker)
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Discovery is off for the check
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: The check does not run in this region
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /api/v1/orgs/{org}/discovery/checks/{uid}:
     delete:
       tags: [Discovery]
       summary: Dismiss a single discovered check
+      description: Admin only. The row stays, dismissed, so the next scan or listing does not suggest it again; restore brings it back.
       operationId: dismissDiscoveredCheck
       security:
         - bearerAuth: []
@@ -9599,6 +11643,11 @@ paths:
       tags: [Check Groups]
       summary: Delete a check group
       operationId: deleteCheckGroup
+      description: >
+        Deletes the group. Its direct member checks are first removed from the
+        group (they become ungrouped), then the group is soft-deleted.
+        Sub-groups move up to the deleted group's parent, and open declared
+        incidents targeting the group are detached.
       security:
         - bearerAuth: []
       parameters:
@@ -10710,6 +12759,46 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /api/v1/orgs/{org}/onboarding:
+    get:
+      tags: [Organizations]
+      summary: Get the getting-started guide progress
+      description: >-
+        How far the organization is through the getting-started guide. Every
+        step is derived from the resources that exist; nothing is stored per
+        step. Any member may read it, viewer included.
+
+
+        Steps, in display order: `check` (at least one check of the
+        organization's own: not deleted, not internal, and not a sample seeded
+        at first boot; a sample kept with `sample: false` or edited counts),
+        `alerts` (an enabled integration that can notify; a data source such as
+        Freebox or Kubernetes does not count), `report` (an enabled report
+        schedule), `statusPage` (a status page) and `team` (more than one
+        member, or a pending invitation). Pending invitations only count when
+        the caller is admin or above, the role that may list them.
+
+
+        The list of step ids is open: a client must ignore an id it does not
+        know.
+      operationId: getOnboardingProgress
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+      responses:
+        "200":
+          description: The steps of the guide
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnboardingProgress"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/orgs/{org}:
     patch:
       tags: [Organizations]
@@ -12225,6 +14314,21 @@ components:
       bearerFormat: JWT
 
   parameters:
+    KnowledgeUidPath:
+      name: uid
+      in: path
+      required: true
+      description: Knowledge entry UID
+      schema:
+        type: string
+        format: uuid
+    PrivateRegionSlugPath:
+      name: slug
+      in: path
+      required: true
+      description: Slug of the private region (without the `@`)
+      schema:
+        type: string
     EventFeedUidPath:
       name: uid
       in: path
@@ -12233,6 +14337,26 @@ components:
       schema:
         type: string
         format: uuid
+    EvidenceFrom:
+      name: from
+      in: query
+      required: true
+      description: Start of the period (RFC 3339 timestamp or plain date), inclusive
+      schema:
+        type: string
+    EvidenceTo:
+      name: to
+      in: query
+      required: true
+      description: End of the period (RFC 3339 timestamp or plain date), exclusive, clamped to now; at most 366 days after `from`
+      schema:
+        type: string
+    EvidenceTimezone:
+      name: timezone
+      in: query
+      description: IANA time zone that reads plain dates (default UTC)
+      schema:
+        type: string
     OrgPath:
       name: org
       in: path
@@ -12352,15 +14476,6 @@ components:
       description: Number of rows to skip
       schema:
         type: integer
-
-    ScanJobUidPath:
-      name: jobUid
-      in: path
-      required: true
-      schema:
-        type: string
-        format: uuid
-      description: Discovery scan job UID
 
     KioskTokenQuery:
       name: kiosk
@@ -12726,6 +14841,302 @@ components:
             $ref: "#/components/schemas/Error"
 
   schemas:
+    KnowledgeFields:
+      type: object
+      description: Optional typed fields of a context.
+      properties:
+        owner:
+          type: string
+        access:
+          type: string
+          description: How to reach it (SSH host, bastion, console).
+        logs:
+          type: string
+          description: Where the logs are.
+        criticality:
+          type: string
+          enum: [low, medium, high, critical]
+    KnowledgeEntry:
+      type: object
+      required: [uid, scopeType, kind, body, status, authorType, version, canEdit, createdAt, updatedAt]
+      properties:
+        uid:
+          type: string
+          format: uuid
+        scopeType:
+          type: string
+          enum: [org, group, check]
+        scopeUid:
+          type: string
+          description: UID of the group or check. Absent for the organization.
+        kind:
+          type: string
+          enum: [context, note, runbook]
+        title:
+          type: string
+          description: Title of a note or a runbook. Absent for a context.
+        body:
+          type: string
+          description: Markdown text. 16 KB for a context, 2 KB for a note, 32 KB for a runbook.
+        trigger:
+          $ref: "#/components/schemas/KnowledgeTrigger"
+        fields:
+          $ref: "#/components/schemas/KnowledgeFields"
+        status:
+          type: string
+          enum: [active, archived]
+        authorType:
+          type: string
+          enum: [user, agent]
+          description: "`agent`: written by an AI agent token."
+        authorUid:
+          type: string
+        authorName:
+          type: string
+        validatedAt:
+          type: string
+          format: date-time
+        validatedBy:
+          type: string
+          description: UID of the member who validated an agent's note.
+        unverified:
+          type: boolean
+          description: An agent's active note nobody validated yet.
+        version:
+          type: integer
+        canEdit:
+          type: boolean
+          description: Whether the caller may change the entry.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    KnowledgeListResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/KnowledgeEntry"
+        canEdit:
+          type: boolean
+          description: With a scope filter, whether the caller may write that scope.
+        readOnlyReason:
+          type: string
+          description: With a scope filter the caller may not write, why.
+    KnowledgeCreateRequest:
+      type: object
+      required: [scopeType, kind, body]
+      properties:
+        scopeType:
+          type: string
+          enum: [org, group, check]
+        scopeUid:
+          type: string
+          description: UID or slug of the group or check. Ignored for `org`.
+        kind:
+          type: string
+          enum: [context, note, runbook]
+        title:
+          type: string
+          description: Required for a note and a runbook, refused for a context.
+        body:
+          type: string
+        fields:
+          $ref: "#/components/schemas/KnowledgeFields"
+        trigger:
+          $ref: "#/components/schemas/KnowledgeTrigger"
+    KnowledgeUpdateRequest:
+      type: object
+      properties:
+        title:
+          type: string
+        body:
+          type: string
+        fields:
+          $ref: "#/components/schemas/KnowledgeFields"
+        trigger:
+          $ref: "#/components/schemas/KnowledgeTrigger"
+        status:
+          type: string
+          enum: [active, archived]
+    KnowledgeTrigger:
+      type: object
+      description: |
+        When a runbook applies. Each filled field must match; an empty trigger always applies.
+      properties:
+        checkTypes:
+          type: array
+          items:
+            type: string
+        failureReasonContains:
+          type: array
+          description: Words matched in the failure reason, case-insensitively.
+          items:
+            type: string
+        labels:
+          type: array
+          description: "`key:value` labels the check must all carry."
+          items:
+            type: string
+        on:
+          type: string
+          enum: [incident, degraded, any]
+          default: incident
+    KnowledgeTriggerMatchResponse:
+      type: object
+      required: [data, total]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required: [uid, name, type]
+            properties:
+              uid:
+                type: string
+              name:
+                type: string
+              slug:
+                type: string
+              type:
+                type: string
+        total:
+          type: integer
+          description: Number of checks in the scope.
+    AgentToken:
+      type: object
+      required: [uid, name, createdAt]
+      properties:
+        uid:
+          type: string
+        name:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        lastActiveAt:
+          type: string
+          format: date-time
+    AgentTokenCreated:
+      type: object
+      required: [uid, name, token, scopes, mcpUrl, createdAt]
+      properties:
+        uid:
+          type: string
+        name:
+          type: string
+        token:
+          type: string
+          description: The token, shown this once.
+        scopes:
+          type: array
+          items:
+            type: string
+        mcpUrl:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    AgentTokenList:
+      type: object
+      required: [data, mcpUrl]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentToken"
+        agentName:
+          type: string
+        mcpUrl:
+          type: string
+    KnowledgeVersion:
+      type: object
+      required: [version, current, body, authorType, createdAt]
+      properties:
+        version:
+          type: integer
+        current:
+          type: boolean
+        title:
+          type: string
+        body:
+          type: string
+        fields:
+          $ref: "#/components/schemas/KnowledgeFields"
+        authorType:
+          type: string
+        authorUid:
+          type: string
+        authorName:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    KnowledgeSource:
+      type: object
+      required: [uid, scopeType, kind]
+      properties:
+        uid:
+          type: string
+        scopeType:
+          type: string
+          enum: [org, group, check]
+        scopeUid:
+          type: string
+        kind:
+          type: string
+          enum: [context, note]
+        title:
+          type: string
+    KnowledgeContext:
+      type: object
+      required: [markdown, budgetBytes, truncated, sources]
+      properties:
+        markdown:
+          type: string
+          description: The assembled Markdown, empty when nothing is written. Wrapped in a fence after a one-line preamble.
+        budgetBytes:
+          type: integer
+          description: The size the text is cut to (32768).
+        truncated:
+          type: array
+          description: What was dropped to fit, in order (incidents, dependencies, older-notes, context-trimmed, notes).
+          items:
+            type: string
+        sources:
+          type: array
+          items:
+            $ref: "#/components/schemas/KnowledgeSource"
+    OnboardingProgress:
+      type: object
+      required: [steps, doneCount, totalCount]
+      properties:
+        steps:
+          type: array
+          description: The steps, in display order.
+          items:
+            $ref: "#/components/schemas/OnboardingStep"
+        doneCount:
+          type: integer
+          description: How many steps are done.
+        totalCount:
+          type: integer
+          description: How many steps there are.
+    OnboardingStep:
+      type: object
+      required: [id, done]
+      properties:
+        id:
+          type: string
+          description: >-
+            Step id (`check`, `alerts`, `report`, `statusPage`, `team`). An open
+            list: ignore an id you do not know.
+        done:
+          type: boolean
     UsageResponse:
       type: object
       required: [enabled, disabledReason, endpoint, optOutEnvVar, lastStatus, payload]
@@ -13025,6 +15436,9 @@ components:
             - UNAUTHORIZED
             - FORBIDDEN
             - CONFLICT
+            - TEMPLATE_CANNOT_RUN
+            - TEMPLATE_HAS_LINKED_CHECKS
+            - TEMPLATE_SHARING_DISABLED
             - ORGANIZATION_NOT_FOUND
             - USER_NOT_FOUND
             - CHECK_NOT_FOUND
@@ -13036,6 +15450,7 @@ components:
             - CHECK_HAS_ACTIVE_INCIDENTS
             - INVITE_LOGIN_REQUIRED
             - INVITE_EMAIL_MISMATCH
+            - EVIDENCE_TOKEN_FORBIDDEN
         detail:
           type: string
           description: Detailed error explanation
@@ -13136,7 +15551,7 @@ components:
       type: object
       description: >
         Hand-written text in other languages, keyed by UI language code (`en`,
-        `fr`, `de`, `es`, `zh`, `pt-BR`, `pt-PT`). The literal `title` /
+        `fr`, `de`, `es`, `zh`, `ru`, `pt-BR`, `pt-PT`). The literal `title` /
         `bodyMarkdown` stay the status
         page's own language, so the page's language is rejected as a key. An
         entry is complete or absent: an empty `title` is a VALIDATION_ERROR, and
@@ -13298,9 +15713,20 @@ components:
     SchedulingRegionSizing:
       type: object
       properties:
+        key:
+          type: string
+          description: >-
+            Unique key of the row: the region, followed by "#" and the
+            organization UID for a private region.
         region:
           type: string
           description: Job region; empty for region-less jobs.
+        organizationUid:
+          type: string
+          description: Organization of a private region; absent for a shared region.
+        organization:
+          type: string
+          description: Slug of the organization of a private region; absent for a shared region.
         workers:
           type: integer
         capacity:
@@ -13380,6 +15806,9 @@ components:
               region:
                 type: string
                 description: Job region; empty for region-less jobs.
+              organization:
+                type: string
+                description: Slug of the organization of a private region; absent for a shared region.
               verdict:
                 type: string
                 enum: [add, remove, ok, unknown]
@@ -13647,6 +16076,104 @@ components:
         sample:
           $ref: "#/components/schemas/MemorySample"
 
+    SigningKeysResponse:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            type: object
+            required: [kid, type, active, createdAt]
+            properties:
+              kid:
+                type: string
+                example: "9f2c41ab07de"
+              type:
+                type: string
+                enum: [session, link]
+                description: >
+                  session signs session tokens; link signs the links sent in
+                  mails and messages and the signed file URLs.
+              source:
+                type: string
+                enum: [imported_env]
+                description: >
+                  imported_env for the secret imported from SP_AUTH_JWT_SECRET
+                  (or the one an older version stored), which only verifies.
+                  Absent for a key the server generated.
+              active:
+                type: boolean
+              createdAt:
+                type: string
+                format: date-time
+              retiredAt:
+                type: string
+                format: date-time
+              verifyUntil:
+                type: string
+                format: date-time
+
+    SigningKeyRotateResponse:
+      type: object
+      required: [rotated]
+      properties:
+        rotated:
+          type: array
+          description: The new active key of each rotated ring.
+          items:
+            type: object
+            required: [type, kid]
+            properties:
+              type:
+                type: string
+                enum: [session, link]
+              kid:
+                type: string
+                description: The id of the new active key.
+
+    EncryptionStatus:
+      type: object
+      required: [enabled, keys, unknownDataKeys, rewrap]
+      properties:
+        enabled:
+          type: boolean
+          description: Whether a master key is configured.
+        keys:
+          type: array
+          description: The master keys this process loaded, the current one first.
+          items:
+            type: object
+            required: [fingerprint, current, dataKeys]
+            properties:
+              fingerprint:
+                type: string
+                description: First 8 bytes, hex, of HMAC-SHA256(key, "solidping-kek-fingerprint-v1").
+                example: "3f9a1c7e5b2d8a40"
+              current:
+                type: boolean
+              dataKeys:
+                type: integer
+                description: Data keys (one per organization plus the system one) wrapped by this key.
+        unknownDataKeys:
+          type: integer
+          description: Data keys that no loaded master key opens.
+        rewrap:
+          type: object
+          required: [pending, deferred, blockedBy]
+          properties:
+            pending:
+              type: boolean
+              description: Some data key is not wrapped by the current key.
+            deferred:
+              type: boolean
+              description: A live direct-DB worker does not hold the current key yet, so the re-wrap waits.
+            blockedBy:
+              type: array
+              items:
+                type: string
+              description: Slugs of the workers that hold the re-wrap back.
+
     MemorySnapshotResponse:
       type: object
       required: [data]
@@ -13685,7 +16212,22 @@ components:
           description: Label shown to the approving user on the consent page
         clientId:
           type: string
-          description: Accepted for OAuth compatibility and ignored
+          description: >-
+            Ignored. In redirect mode, an informational name of the app
+            (solidping-chrome): the redirect URI decides whether the app is a
+            registered one.
+        redirectUri:
+          type: string
+          description: >-
+            Redirect mode (since v0.71): the redirect URI of a browser
+            extension (https://<extension-id>.chromiumapp.org/, or
+            https://<sha1>.extensions.allizom.org/ in Firefox) or one
+            registered for a first-party app. The approval sends a one-time
+            code there, and the request is no longer delivered by polling.
+            Requires codeChallenge.
+        codeChallenge:
+          type: string
+          description: PKCE S256 challenge (base64url, 43 characters) of the redirect mode
 
     DeviceAuthorizationResponse:
       type: object
@@ -13706,6 +16248,11 @@ components:
         interval:
           type: integer
           description: Minimum seconds between polls; polling faster earns slow_down
+        redirect_uri:
+          type: string
+          description: >-
+            Redirect mode only (since v0.71): the redirect URI of the request,
+            telling the client the server took the mode.
 
     DeviceTokenRequest:
       type: object
@@ -13713,11 +16260,17 @@ components:
       properties:
         grant_type:
           type: string
-          enum: ["urn:ietf:params:oauth:grant-type:device_code"]
+          enum: ["urn:ietf:params:oauth:grant-type:device_code", authorization_code]
         device_code:
           type: string
         client_id:
           type: string
+        code:
+          type: string
+          description: One-time code received on the redirect URI (grant_type authorization_code)
+        code_verifier:
+          type: string
+          description: PKCE verifier of the codeChallenge (grant_type authorization_code)
 
     DeviceTokenResponse:
       type: object
@@ -13743,6 +16296,7 @@ components:
               expired_token,
               access_denied,
               invalid_request,
+              invalid_grant,
               unsupported_grant_type,
             ]
         error_description:
@@ -13777,6 +16331,22 @@ components:
         approverIp:
           type: string
           description: IP of the caller of this endpoint, for a "different network" hint.
+        redirectMode:
+          type: boolean
+          description: >-
+            True for a request of a first-party app (redirect mode): the
+            decision answer carries redirectTo.
+        redirectVerified:
+          type: boolean
+          description: >-
+            Redirect mode: true when the redirect URI is a registered one, so
+            clientName is the server's name for the app. Otherwise clientName
+            is self-declared.
+        extensionId:
+          type: string
+          description: >-
+            Redirect mode, unverified app: the ID of the browser extension
+            that will receive the code.
 
     DeviceConsentRequest:
       type: object
@@ -13797,6 +16367,11 @@ components:
       properties:
         approved:
           type: boolean
+        redirectTo:
+          type: string
+          description: >-
+            Redirect mode only: where the consent page sends the browser, with
+            the one-time code (or error=access_denied) and state.
 
     LoginRequest:
       type: object
@@ -14014,6 +16589,16 @@ components:
             setup and passkey registration endpoints, POST /auth/change-password
             and POST /auth/switch-org; the organization's other endpoints answer
             403 with code TWO_FACTOR_REQUIRED. Omitted when false.
+        twoFactorStepUpRequired:
+          type: boolean
+          description: >
+            True when the organization of this session requires two-factor
+            authentication, the account's only second factor is a passkey, and
+            the session was opened without it (a password, LDAP or identity
+            provider sign-in). The organization's endpoints answer 403 with
+            code TWO_FACTOR_STEP_UP_REQUIRED until the session is replaced
+            through POST /auth/passkeys/step-up/begin and /finish. Omitted when
+            false.
         preferences:
           $ref: "#/components/schemas/UserPreferences"
 
@@ -14027,7 +16612,7 @@ components:
       properties:
         locale:
           type: string
-          enum: [en, fr, de, es, zh, pt-BR, pt-PT]
+          enum: [en, fr, de, es, zh, ru, pt-BR, pt-PT]
           description: Language of the user's emails. Omitted when not set.
         timezone:
           type: string
@@ -14043,9 +16628,11 @@ components:
         glanceRows:
           type: integer
           enum: [10, 25, 50, 100]
+          deprecated: true
           description: >-
-            Number of checks the dashboard's "Checks at a glance" card shows.
-            Omitted when not set, which means 10.
+            Deprecated: no longer used by the dashboard, which now lists every
+            check. Still stored and returned. Number of checks the former
+            "Checks at a glance" card showed. Omitted when not set.
           example: 25
 
     UpdatePreferencesRequest:
@@ -14054,7 +16641,7 @@ components:
       properties:
         locale:
           type: string
-          description: en, fr, de, es, zh, pt-BR or pt-PT. A full BCP 47 tag (fr-FR) is stored as its language; Portuguese has two variants and a bare pt (or pt-AO) resolves to pt-PT.
+          description: en, fr, de, es, zh, ru, pt-BR or pt-PT. A full BCP 47 tag (fr-FR) is stored as its language; Portuguese has two variants and a bare pt (or pt-AO) resolves to pt-PT.
           example: fr
         timezone:
           type: string
@@ -14066,7 +16653,11 @@ components:
           example: 7d
         glanceRows:
           type: integer
-          description: 10, 25, 50 or 100; 0 resets to the default. Any other value is refused with 400 VALIDATION_ERROR.
+          deprecated: true
+          description: >-
+            Deprecated: no longer used by the dashboard. Still accepted: 10, 25,
+            50 or 100; 0 resets to the default. Any other value is refused with
+            400 VALIDATION_ERROR.
           example: 25
 
     CreateTokenRequest:
@@ -14078,6 +16669,20 @@ components:
         expiresAt:
           type: string
           format: date-time
+        scopes:
+          type: array
+          description: >-
+            Empty for a full-access token (the owner's role). `mcp` or
+            `mcp:read` for a token valid on the MCP endpoint only.
+            `evidence:read`, alone, for a read-only evidence token: it reaches
+            the evidence API only (403 EVIDENCE_TOKEN_FORBIDDEN elsewhere),
+            only an org admin or owner may create one (403 FORBIDDEN), and it
+            works while its creator is an admin of the organization. Any other
+            value, or `evidence:read` with another scope, is 400
+            VALIDATION_ERROR.
+          items:
+            type: string
+            enum: [mcp, "mcp:read", "evidence:read"]
 
     CreateTokenResponse:
       type: object
@@ -14113,6 +16718,324 @@ components:
         expiresAt:
           type: string
           format: date-time
+        scopes:
+          type: array
+          description: Scopes of a PAT, absent on a full-access token
+          items:
+            type: string
+
+    EvidencePeriod:
+      type: object
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        timezone:
+          type: string
+
+    EvidenceIndex:
+      type: object
+      properties:
+        organization:
+          type: object
+          properties:
+            uid:
+              type: string
+            slug:
+              type: string
+            name:
+              type: string
+        resources:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              url:
+                type: string
+              description:
+                type: string
+        auditRetention:
+          type: object
+          properties:
+            days:
+              type: integer
+            source:
+              type: string
+            keptForever:
+              type: boolean
+            horizon:
+              type: string
+              format: date-time
+              nullable: true
+        solidpingVersion:
+          type: string
+        generatedAt:
+          type: string
+          format: date-time
+
+    EvidenceInventoryRow:
+      type: object
+      properties:
+        uid:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+        target:
+          type: string
+          description: Sanitized target, never the configuration
+        intervalSeconds:
+          type: integer
+          format: int64
+        regions:
+          type: array
+          items:
+            type: string
+        labels:
+          type: array
+          items:
+            type: object
+            properties:
+              key:
+                type: string
+              value:
+                type: string
+        enabled:
+          type: boolean
+        escalationPolicy:
+          type: string
+        channels:
+          type: array
+          items:
+            type: string
+        routing:
+          type: string
+          enum: [paged, channel_only, none]
+          description: Effective routing of an enabled check
+        policySource:
+          type: string
+
+    EvidenceInventoryResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvidenceInventoryRow"
+        generatedAt:
+          type: string
+          format: date-time
+
+    EvidenceIncidentRow:
+      type: object
+      properties:
+        uid:
+          type: string
+        number:
+          type: integer
+          format: int64
+        checkUid:
+          type: string
+        check:
+          type: string
+        severity:
+          type: string
+        state:
+          type: string
+          enum: [active, resolved]
+        openedAt:
+          type: string
+          format: date-time
+        acknowledgedAt:
+          type: string
+          format: date-time
+          nullable: true
+        acknowledgedBy:
+          type: string
+        resolvedAt:
+          type: string
+          format: date-time
+          nullable: true
+        resolvedBy:
+          type: string
+        durationSeconds:
+          type: integer
+          format: int64
+          nullable: true
+        timeToAcknowledgeSeconds:
+          type: integer
+          format: int64
+          nullable: true
+        timeToResolveSeconds:
+          type: integer
+          format: int64
+          nullable: true
+        hasPostmortem:
+          type: boolean
+
+    EvidenceIncidentsResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvidenceIncidentRow"
+        summary:
+          type: object
+          description: The whole period, whatever the page
+          properties:
+            incidentCount:
+              type: integer
+            pagedCount:
+              type: integer
+            acknowledgedCount:
+              type: integer
+            ackRate:
+              type: number
+            timeToAcknowledge:
+              $ref: "#/components/schemas/IncidentInsightsDuration"
+            timeToResolve:
+              $ref: "#/components/schemas/IncidentInsightsDuration"
+            byResolution:
+              type: object
+              additionalProperties: true
+        pagination:
+          type: object
+          properties:
+            cursor:
+              type: string
+              description: Cursor of the next page, absent on the last one
+            size:
+              type: integer
+        period:
+          $ref: "#/components/schemas/EvidencePeriod"
+        generatedAt:
+          type: string
+          format: date-time
+
+    EvidenceChangeRow:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [check_version, maintenance_window]
+        time:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+          nullable: true
+        checkUid:
+          type: string
+        check:
+          type: string
+        version:
+          type: integer
+          nullable: true
+        origin:
+          type: string
+        status:
+          type: string
+        actor:
+          type: string
+        scope:
+          type: string
+        title:
+          type: string
+
+    EvidenceChangesResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvidenceChangeRow"
+        period:
+          $ref: "#/components/schemas/EvidencePeriod"
+        generatedAt:
+          type: string
+          format: date-time
+
+    EvidenceAvailabilityResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              uid:
+                type: string
+              name:
+                type: string
+              hasData:
+                type: boolean
+              availabilityPercent:
+                type: number
+                nullable: true
+              downAllPeriod:
+                type: boolean
+        slos:
+          type: array
+          items:
+            type: object
+            properties:
+              uid:
+                type: string
+              name:
+                type: string
+              hasData:
+                type: boolean
+              attainmentPercent:
+                type: number
+                nullable: true
+              targetPercent:
+                type: number
+              state:
+                type: string
+              budgetRemainingSeconds:
+                type: integer
+                format: int64
+        period:
+          $ref: "#/components/schemas/EvidencePeriod"
+        generatedAt:
+          type: string
+          format: date-time
+
+    EvidenceTokensResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            properties:
+              uid:
+                type: string
+              name:
+                type: string
+              ownerUid:
+                type: string
+              ownerEmail:
+                type: string
+              createdAt:
+                type: string
+                format: date-time
+              lastUsedAt:
+                type: string
+                format: date-time
+                nullable: true
+              expiresAt:
+                type: string
+                format: date-time
+                nullable: true
 
     TokenListResponse:
       type: object
@@ -14225,7 +17148,10 @@ components:
           type: string
           description: >
             The password currently on the account. Required unless the account
-            has no password yet (SSO-only sign-up), in which case it is ignored.
+            has no password yet (SSO-only sign-up), in which case it is ignored,
+            or the account is in a forced rotation (`mustChangePassword`) and
+            the session signed in within the last 10 minutes, in which case it
+            may be omitted (if sent, it is still checked).
         newPassword:
           type: string
           minLength: 8
@@ -14492,6 +17418,10 @@ components:
     Check:
       type: object
       properties:
+        template:
+          $ref: "#/components/schemas/TemplateInfo"
+        templateSource:
+          $ref: "#/components/schemas/TemplateSourceInfo"
         canEdit:
           type: boolean
           description: >-
@@ -14513,7 +17443,7 @@ components:
           type: string
           # Every registered check type (checkerdef.ListCheckTypes), pinned by
           # TestCheckTypeEnumsMatchTheRegistry.
-          enum: [http, tcp, icmp, dns, heartbeat, email, domain, ssl, smtp, udp, ssh, pop3, imap, websocket, postgresql, ftp, sftp, js, mysql, redis, mongodb, mssql, oracle, clickhouse, grpc, kafka, mqtt, mqtt-listen, a2s, minecraft, rabbitmq, snmp, docker, systemd, host, browser, freebox_line, dnsbl, sip, kubernetes, ntp, rdp, vnc, socks5, prometheus, private-location, crawl, health, vendor-status, sleep]
+          enum: [http, tcp, icmp, dns, heartbeat, email, domain, ssl, smtp, udp, ssh, pop3, imap, websocket, postgresql, ftp, sftp, js, mysql, redis, mongodb, mssql, oracle, clickhouse, grpc, kafka, mqtt, mqtt-listen, a2s, minecraft, rabbitmq, snmp, docker, systemd, host, browser, freebox_line, dnsbl, sip, kubernetes, ntp, rdp, vnc, socks5, prometheus, private-location, crawl, health, vendor-status, sleep, lan-scan]
           description: >-
             Check type. Built-in check types are enumerated. A deployment may also accept and return plugin check types, always `x-` prefixed (e.g. `x-gopher`, spec 2026-10-17-05): they are not listed because they depend on the server's plugin directory and on the organization's agents, so a client must accept an unlisted `x-` value.
         config:
@@ -14692,6 +17622,11 @@ components:
           format: date-time
           readOnly: true
           description: When the check entered its current status. Omitted until the first transition.
+        disabledAt:
+          type: string
+          format: date-time
+          readOnly: true
+          description: When the check was last disabled. Omitted while it is enabled.
         lastResultAt:
           type: string
           format: date-time
@@ -14777,6 +17712,8 @@ components:
             the check is down. Omitted for passive checks (no regions).
         regionalIssue:
           $ref: "#/components/schemas/RegionalIssue"
+        discovery:
+          $ref: "#/components/schemas/CheckDiscovery"
         flappingWindowSeconds:
           type: integer
           description: >-
@@ -14847,6 +17784,22 @@ components:
             this multiple of the base recovery period (also hard-capped at 30
             minutes).
           default: 8
+        sample:
+          type: boolean
+          description: >-
+            True for a check the server seeded as a sample at first boot;
+            omitted for an ordinary check.
+        sampleState:
+          type: string
+          enum: [pending, ok, unavailable]
+          description: >-
+            Omitted for an ordinary check. `pending`: seeded, has not had a
+            successful run on this server yet; its failures open no incident and
+            do not count in the organization's availability. `ok`: has worked at
+            least once, an ordinary check from then on. `unavailable`: never
+            worked within 10 minutes of its first failure, so the server paused
+            it (`enabled: false`) and recorded a `check.sample_unavailable` event
+            with the error.
         flapState:
           type: object
           nullable: true
@@ -15042,6 +17995,57 @@ components:
           maximum: 100
       example: majority
 
+    CheckDiscovery:
+      type: object
+      description: >-
+        Where a check promoted from a listing comes from, and how it stands
+        with its source. On the single-check route, and on the list with
+        `with=discovery`. Absent on a check no live discovered row points to.
+      required: [sourceCheckUid, sourceRegion, relation, lastSeenAt, missingSince, goneAt, reconcileError, handEdited]
+      properties:
+        sourceCheckUid:
+          type: string
+          format: uuid
+          description: The check whose listing found the thing.
+        sourceRegion:
+          type: string
+          description: The region of the listing, empty for the server.
+        relation:
+          type: string
+          enum: [through, depends, autonomous]
+          description: What promotion applied towards the source check.
+        lastSeenAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: The last listing that held the thing.
+        missingSince:
+          type: string
+          format: date-time
+          nullable: true
+          description: The first complete listing that did not hold it.
+        goneAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: >-
+            Set once the thing missed `discovery.goneAfter` listings in a row:
+            the check is gone from its source. It keeps running. Cleared when
+            the thing is listed again.
+        reconcileError:
+          type: string
+          nullable: true
+          description: >-
+            Why discovery could not update the check: the validation message
+            of the refused update, or "managed" for a check under
+            config-as-code.
+        handEdited:
+          type: array
+          items:
+            type: string
+          description: >-
+            The owned fields (`name`, `config.<key>`) a person changed on the
+            check: discovery leaves them alone.
     RegionalIssue:
       type: object
       description: >-
@@ -15135,6 +18139,12 @@ components:
             Enabled checks failing hard (status down or error), i.e. down
             excluding timeouts.
           example: 6
+        samples:
+          type: integer
+          description: >-
+            Checks seeded as samples at first boot (any sample state), same
+            scope as `total`.
+          example: 0
         availability24h:
           type: number
           nullable: true
@@ -15201,7 +18211,7 @@ components:
           type: string
           # Every registered check type (checkerdef.ListCheckTypes), pinned by
           # TestCheckTypeEnumsMatchTheRegistry.
-          enum: [http, tcp, icmp, dns, heartbeat, email, domain, ssl, smtp, udp, ssh, pop3, imap, websocket, postgresql, ftp, sftp, js, mysql, redis, mongodb, mssql, oracle, clickhouse, grpc, kafka, mqtt, mqtt-listen, a2s, minecraft, rabbitmq, snmp, docker, systemd, host, browser, freebox_line, dnsbl, sip, kubernetes, ntp, rdp, vnc, socks5, prometheus, private-location, crawl, health, vendor-status, sleep]
+          enum: [http, tcp, icmp, dns, heartbeat, email, domain, ssl, smtp, udp, ssh, pop3, imap, websocket, postgresql, ftp, sftp, js, mysql, redis, mongodb, mssql, oracle, clickhouse, grpc, kafka, mqtt, mqtt-listen, a2s, minecraft, rabbitmq, snmp, docker, systemd, host, browser, freebox_line, dnsbl, sip, kubernetes, ntp, rdp, vnc, socks5, prometheus, private-location, crawl, health, vendor-status, sleep, lan-scan]
           description: >-
             Check type (auto-inferred from URL if not provided). Built-in check types are enumerated. A deployment may also accept and return plugin check types, always `x-` prefixed (e.g. `x-gopher`, spec 2026-10-17-05): they are not listed because they depend on the server's plugin directory and on the organization's agents, so a client must accept an unlisted `x-` value.
         config:
@@ -15388,6 +18398,9 @@ components:
           items: {type: string}
         confirmationPeriodSeconds: {type: integer}
         recoveryPeriodSeconds: {type: integer}
+        sample:
+          type: boolean
+          description: "`false` keeps the samples as ordinary checks. `true` is refused."
     UpdateCheckRequest:
       type: object
       properties:
@@ -15424,6 +18437,17 @@ components:
           type: object
         enabled:
           type: boolean
+          description: >-
+            Enabling a sample the server paused (`sampleState: unavailable`)
+            sets it back to `pending` for a new 10-minute grace period.
+        sample:
+          type: boolean
+          description: >-
+            `false` keeps a first-boot sample: it becomes an ordinary check
+            (no-op on a check that is not a sample). `true` is a
+            `VALIDATION_ERROR` on field `sample`: a check cannot be turned into a
+            sample. Changing the stored config of a sample has the same effect
+            as `false`; a rename does not.
         resolveOpenIncidents:
           type: boolean
           description: >-
@@ -15595,7 +18619,7 @@ components:
           type: string
           # Every registered check type (checkerdef.ListCheckTypes), pinned by
           # TestCheckTypeEnumsMatchTheRegistry.
-          enum: [http, tcp, icmp, dns, heartbeat, email, domain, ssl, smtp, udp, ssh, pop3, imap, websocket, postgresql, ftp, sftp, js, mysql, redis, mongodb, mssql, oracle, clickhouse, grpc, kafka, mqtt, mqtt-listen, a2s, minecraft, rabbitmq, snmp, docker, systemd, host, browser, freebox_line, dnsbl, sip, kubernetes, ntp, rdp, vnc, socks5, prometheus, private-location, crawl, health, vendor-status, sleep]
+          enum: [http, tcp, icmp, dns, heartbeat, email, domain, ssl, smtp, udp, ssh, pop3, imap, websocket, postgresql, ftp, sftp, js, mysql, redis, mongodb, mssql, oracle, clickhouse, grpc, kafka, mqtt, mqtt-listen, a2s, minecraft, rabbitmq, snmp, docker, systemd, host, browser, freebox_line, dnsbl, sip, kubernetes, ntp, rdp, vnc, socks5, prometheus, private-location, crawl, health, vendor-status, sleep, lan-scan]
           description: >-
             Check type (auto-inferred from URL if not provided). Built-in check types are enumerated. A deployment may also accept and return plugin check types, always `x-` prefixed (e.g. `x-gopher`, spec 2026-10-17-05): they are not listed because they depend on the server's plugin directory and on the organization's agents, so a client must accept an unlisted `x-` value.
         config:
@@ -16012,6 +19036,243 @@ components:
           items:
             $ref: "#/components/schemas/ValidationErrorField"
 
+    SaveAsTemplateRequest:
+      type: object
+      description: >-
+        Optional overrides of the template. Default name `<name> (template)`,
+        default slug `<slug>-template`.
+      properties:
+        name:
+          type: string
+        slug:
+          type: string
+        description:
+          type: string
+    CreateCheckFromTemplateRequest:
+      allOf:
+        - $ref: "#/components/schemas/CreateCheckRequest"
+        - type: object
+          properties:
+            template:
+              type: string
+              description: >-
+                The template, as `<org>/<slug>`, or the URL it was resolved
+                from. Required unless `document` is given.
+              example: acme/keycloak-login
+            linked:
+              type: boolean
+              description: >-
+                Keep the check in sync with the template. Defaults to true for
+                a template of the caller's organization, false otherwise.
+                Refused for a template of an organization the caller does not
+                belong to, and for a document.
+            document:
+              description: >-
+                The resolved document of a template from a URL or a pasted
+                one. The check gets `solidping-template-source`:
+                `<host>/<org>/<slug>` for a template served by another
+                instance, the URL when it fits in 200 characters, its origin
+                otherwise, `document` for a pasted one.
+            hash:
+              type: string
+              description: The hash returned by the resolve; required with `document`.
+    TemplateDocument:
+      type: object
+      description: >-
+        An export document (version 2) holding one check, plus a `template`
+        object.
+      additionalProperties: true
+      properties:
+        version:
+          type: integer
+        checks:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        template:
+          $ref: "#/components/schemas/TemplateDocumentMeta"
+    TemplateDocumentMeta:
+      type: object
+      required: [hash]
+      properties:
+        ref:
+          type: string
+          example: acme/keycloak-login
+        hash:
+          type: string
+          description: The TemplateHash of the template's type, config and period.
+        name:
+          type: string
+        description:
+          type: string
+        type:
+          type: string
+          description: Set on the entries of the public list.
+        expectedSecrets:
+          type: array
+          items:
+            type: string
+          example: [config.secrets.PASSWORD]
+        updatedAt:
+          type: string
+          format: date-time
+    TemplateInfo:
+      type: object
+      description: >-
+        Set on a check template: a read-only projection of its
+        `solidping-template` label.
+      properties:
+        visibility:
+          type: string
+          example: private
+        expectedSecrets:
+          type: array
+          description: >-
+            The secrets a check made from the template has to provide: a
+            declared secret field (`password`) or an entry of a map secret
+            (`secrets.PASSWORD`).
+          items:
+            type: string
+    TemplateSourceInfo:
+      type: object
+      description: >-
+        Set on a check made from a template: a read-only projection of its
+        reserved template labels.
+      properties:
+        kind:
+          type: string
+          enum: [linked, source]
+        ref:
+          type: string
+          example: acme/keycloak-login
+        hash:
+          type: string
+          description: The template hash at creation (64 hex characters).
+        state:
+          type: string
+          enum: [upToDate, behind, orphan]
+          description: >-
+            On a linked check read alone: `upToDate`, `behind` the template,
+            or `orphan` when the template no longer exists.
+    LinkedCheck:
+      type: object
+      properties:
+        uid:
+          type: string
+        slug:
+          type: string
+        name:
+          type: string
+        organization:
+          type: string
+          description: The slug of the check's organization.
+        state:
+          type: string
+          enum: [upToDate, behind]
+    LinkedChecksResponse:
+      type: object
+      properties:
+        template:
+          type: string
+          example: acme/keycloak-login
+        hash:
+          type: string
+          description: The template's current hash.
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/LinkedCheck"
+        hiddenCount:
+          type: integer
+          description: Linked checks in organizations the caller is not a member of.
+    PropagateTemplateRequest:
+      type: object
+      properties:
+        checkUids:
+          type: array
+          description: >-
+            The checks to update. Default: every check whose action is
+            `update`. A `needsReview` check is updated only when listed.
+          items:
+            type: string
+    TemplateChange:
+      type: object
+      properties:
+        path:
+          type: string
+          example: config.env.REALM
+        from:
+          type: string
+          description: JSON of the check's value, "" when absent; secret references masked.
+        to:
+          type: string
+    TemplateConflict:
+      type: object
+      properties:
+        path:
+          type: string
+        ours:
+          type: string
+          description: The check's value, kept.
+        theirs:
+          type: string
+          description: The template's value.
+    TemplatePropagationEntry:
+      type: object
+      properties:
+        uid:
+          type: string
+        slug:
+          type: string
+        name:
+          type: string
+        organization:
+          type: string
+        state:
+          type: string
+          enum: [upToDate, behind]
+        action:
+          type: string
+          enum: [update, none, needsReview, skipped, updated, failed]
+          description: >-
+            Plan: `update`, `none` (up to date), `needsReview`, `skipped`.
+            After an apply: `updated`, `failed`, or the plan's action for a
+            check left alone.
+        reason:
+          type: string
+          enum: [noAccess, notSelected, baseNotFound]
+        changes:
+          type: array
+          items:
+            $ref: "#/components/schemas/TemplateChange"
+        conflicts:
+          type: array
+          items:
+            $ref: "#/components/schemas/TemplateConflict"
+        error:
+          type: string
+          description: The validation message of a `failed` check.
+    TemplatePropagationResult:
+      type: object
+      properties:
+        template:
+          type: string
+        hash:
+          type: string
+        dryRun:
+          type: boolean
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/TemplatePropagationEntry"
+        hiddenCount:
+          type: integer
+          description: Linked checks in organizations the caller is not a member of, skipped.
+        updated:
+          type: integer
+        failed:
+          type: integer
     CloneCheckRequest:
       type: object
       description: Optional overrides applied to the cloned check.
@@ -16533,7 +19794,15 @@ components:
             `evaluation: true` plus `lastSignalAt` /
             `lastSignalResultUid`; see the "Two kinds of result rows"
             section of the Heartbeat documentation
-            (/docs/features/check-types#heartbeat).
+            (https://docs.solidping.io/features/check-types#heartbeat).
+        failureReason:
+          type: string
+          description: >-
+            One-line cause of a failed raw result (with=failureReason): the
+            output error, else its message, else "HTTP <status_code>", else a
+            status fallback (Timed out / Error / Down). Whitespace collapsed,
+            capped at ~300 characters. Absent on rollup rows and non-failing
+            rows; never includes the rest of the output blob.
         availabilityPct:
           type: number
           description: >
@@ -17641,7 +20910,7 @@ components:
           format: uuid
         type:
           type: string
-          description: Channel type (slack, discord, webhook, email, ...)
+          description: Integration type (slack, discord, webhook, email, otlp-logs, syslog, ...)
         name:
           type: string
         slug:
@@ -17688,7 +20957,114 @@ components:
             httpStatusCode:
               type: integer
               description: HTTP status returned by the target, when there was one
+            source:
+              type: string
+              enum: [notification, audit_stream]
+              description: >-
+                What failed: an incident notification, or the audit stream of
+                the integration. The more recent of the two is reported.
+        auditStream:
+          $ref: "#/components/schemas/AuditStream"
+        secretHeaderNames:
+          type: array
+          items:
+            type: string
+          description: >-
+            Names of the webhook or otlp-logs headers sealed at rest (`settings.secretHeaders`),
+            sorted. Their values are never returned.
+        masked:
+          type: boolean
+          description: >-
+            True when credential settings were masked because the caller is not an org admin:
+            webhook URLs (`settings.webhook_url` of discord, googlechat, mattermost, msteams and
+            slack-webhook, `settings.url` of webhook) keep only their scheme and host
+            (`https://hooks.slack.com/…`), and webhook header values and signing secrets become `…`.
+            Absent for admins, owners and super admins, who get the stored values.
 
+    AuditStreamRequest:
+      type: object
+      description: >-
+        The audit stream of an integration (webhook only). Omitted on a PATCH:
+        untouched. `categories` omitted on enable: the default set.
+      properties:
+        enabled:
+          type: boolean
+        categories:
+          type: array
+          items:
+            type: string
+          description: >-
+            Event families to stream (auth, member, integration, escalation_policy,
+            oncall_schedule, status_page, maintenance_window, team, config, org,
+            agent, private_region, check, incident, statuspage, status_update,
+            region, discovery). Never empty when enabled.
+
+    AuditStreamStatus:
+      type: object
+      description: Delivery state, present while the stream is enabled.
+      required: [state, consecutiveFailures, nextAttemptAt]
+      properties:
+        state:
+          type: string
+          enum: [active, failing, paused, stopping]
+        pausedReason:
+          type: string
+          enum: [integration_disabled, type_disabled_on_server]
+        stopReason:
+          type: string
+          enum: [disabled, integration_disabled, integration_deleted]
+        lastSuccessAt:
+          type: string
+          format: date-time
+        lastEventAt:
+          type: string
+          format: date-time
+          description: Time of the last delivered event
+        consecutiveFailures:
+          type: integer
+        failingSince:
+          type: string
+          format: date-time
+        nextAttemptAt:
+          type: string
+          format: date-time
+        lastError:
+          type: object
+          required: [at, error]
+          properties:
+            at:
+              type: string
+              format: date-time
+            eventUid:
+              type: string
+            eventType:
+              type: string
+            error:
+              type: string
+            httpStatusCode:
+              type: integer
+        pendingCount:
+          type: integer
+          description: Events waiting after the cursor, capped at 1000. Detail endpoint only.
+        oldestPendingAt:
+          type: string
+          format: date-time
+          description: Detail endpoint only.
+
+
+    AuditStream:
+      type: object
+      description: The audit stream of the integration, when it has one.
+      required: [enabled, categories]
+      properties:
+        enabled:
+          type: boolean
+        categories:
+          type: array
+          items:
+            type: string
+        status:
+          $ref: "#/components/schemas/AuditStreamStatus"
     ChannelListResponse:
       type: object
       properties:
@@ -17703,7 +21079,7 @@ components:
       properties:
         type:
           type: string
-          description: Channel type (slack, discord, webhook, email, ...)
+          description: Integration type (slack, discord, webhook, email, otlp-logs, syslog, ...)
         name:
           type: string
         enabled:
@@ -17713,6 +21089,8 @@ components:
         settings:
           type: object
           additionalProperties: true
+        auditStream:
+          $ref: "#/components/schemas/AuditStreamRequest"
 
     UpdateChannelRequest:
       type: object
@@ -17726,6 +21104,8 @@ components:
         settings:
           type: object
           additionalProperties: true
+        auditStream:
+          $ref: "#/components/schemas/AuditStreamRequest"
 
     ChannelTestResult:
       type: object
@@ -18829,6 +22209,33 @@ components:
             Hide the widget on the public page. The subscribe endpoints and the
             feeds keep answering. Default false.
 
+    RecentUpdatesSettings:
+      type: object
+      additionalProperties: false
+      description: >-
+        Recent updates timeline of a status page (including its "Show older
+        updates" control). Replaced as a whole on update; null resets it.
+      properties:
+        hidden:
+          type: boolean
+          description: >-
+            Hide the timeline on the public page and omit recentUpdates from the
+            public payload (even with include=updates). RSS/Atom feeds and
+            subscriber digests keep delivering updates. Default false.
+
+    PastIncidentsSettings:
+      type: object
+      additionalProperties: false
+      description: >-
+        Past-incidents history section of a status page (the collapsed "Show
+        past incidents" block). Replaced as a whole on update; null resets it.
+      properties:
+        hidden:
+          type: boolean
+          description: >-
+            Hide that section on the public page. The public incidents endpoint,
+            feeds and TV-mode resolved tiles keep answering. Default false.
+
     StatusPageSettings:
       type: object
       description: >-
@@ -18843,6 +22250,12 @@ components:
           nullable: true
         subscriptions:
           $ref: "#/components/schemas/SubscriptionsSettings"
+          nullable: true
+        recentUpdates:
+          $ref: "#/components/schemas/RecentUpdatesSettings"
+          nullable: true
+        pastIncidents:
+          $ref: "#/components/schemas/PastIncidentsSettings"
           nullable: true
 
     AvailabilityThresholds:
@@ -20478,102 +23891,6 @@ components:
           items:
             $ref: "#/components/schemas/ActivationFunnelRow"
 
-    DiscoveryType:
-      type: object
-      description: A registered discovery type that can drive a scan.
-      properties:
-        type:
-          type: string
-          description: User-facing discovery type id
-          example: lan
-        source:
-          type: string
-          description: The discovery source rows from this type carry
-          example: lan
-        serverAvailable:
-          type: boolean
-          description: >-
-            False when the server itself may not run this type (lan under an
-            enforcing egress policy): a scan then needs a private region.
-
-    StartDiscoveryScanRequest:
-      type: object
-      required: [type]
-      properties:
-        type:
-          type: string
-          description: A registered discovery type (see /discovery/types)
-          example: lan
-        region:
-          type: string
-          description: >-
-            lan only. A private region of the organization (@slug) whose agents
-            run the scan instead of the server.
-          example: "@dc1"
-        parameters:
-          type: object
-          description: |
-            Type-specific parameters. LAN -> {cidrs, ports?, concurrency?, timeout?};
-            Freebox -> {channelUid}; Container -> {hosts, timeout?};
-            Kubernetes -> {clusterUid, namespaces?, timeout?}.
-          additionalProperties: true
-          example:
-            cidrs: ["192.168.1.0/24"]
-
-    DiscoveryScan:
-      type: object
-      description: A discovery scan job. Its UID is the scan UID.
-      properties:
-        uid:
-          type: string
-        type:
-          type: string
-          description: The underlying job type (e.g. network_discovery_plan, freebox_lan_discovery)
-        status:
-          type: string
-        config:
-          type: object
-          additionalProperties: true
-        scheduledAt:
-          type: string
-          format: date-time
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-
-    DiscoveryScanProgress:
-      type: object
-      description: Uniform progress view for any scan. Non-chunked scans report totalChunks=1.
-      properties:
-        totalChunks:
-          type: integer
-        completedChunks:
-          type: integer
-        failedChunks:
-          type: integer
-        runningChunks:
-          type: integer
-        pendingChunks:
-          type: integer
-        derivedStatus:
-          type: string
-          enum: [pending, running, success, failed]
-        groupCount:
-          type: integer
-          description: Distinct group_key count rolled up under the scan
-        checkCount:
-          type: integer
-          description: Total suggested-check count rolled up under the scan
-        region:
-          type: string
-          description: Private region an agent-run scan runs from
-        lastErrorCode:
-          type: string
-          description: Error code of the agent-run scan's latest failed chunk
-
     DiscoveredCheck:
       type: object
       description: One suggested check produced by a scan. Grouped for display by groupKey.
@@ -20617,6 +23934,80 @@ components:
         discoveredAt:
           type: string
           format: date-time
+        sourceCheckUid:
+          type: string
+          description: The check that listed the thing. Absent for a row found by a scan.
+        itemKey:
+          type: string
+          description: Stable key of the suggested check inside its group (docker, port:8080/tcp). With the group, the identity of the row whatever its state.
+        relation:
+          type: string
+          enum: [through, depends, autonomous]
+          description: What promotion applies towards the source check. Absent for a row found by a scan.
+        state:
+          type: string
+          enum: [new, promoted, dismissed, gone]
+        lastSeenAt:
+          type: string
+          format: date-time
+        missingSince:
+          type: string
+          format: date-time
+          description: First complete listing that did not hold the thing.
+        missedListings:
+          type: integer
+          description: Complete listings in a row that did not hold the thing.
+        goneAt:
+          type: string
+          format: date-time
+          description: Set on a promoted row whose thing missed `discovery.goneAfter` listings.
+        dismissedAt:
+          type: string
+          format: date-time
+
+    DiscoverySource:
+      type: object
+      properties:
+        check:
+          type: object
+          properties:
+            uid:
+              type: string
+            slug:
+              type: string
+            name:
+              type: string
+            type:
+              type: string
+            schedule:
+              type: string
+              enum: [periodic, manual]
+              description: periodic lists once per period after an up result; manual lists only on Discover now, and never flags anything gone
+        regions:
+          type: array
+          items:
+            type: object
+            properties:
+              region:
+                type: string
+              lastStartedAt:
+                type: string
+                format: date-time
+              lastSucceededAt:
+                type: string
+                format: date-time
+              error:
+                type: string
+                description: Why the last attempt recorded nothing or only a part (no_capable_worker, list_failed, payload_rejected, inventory_full, quota_exceeded, discovery_disabled, discovery_not_allowed, egress_refused, FREEBOX_NOT_GRANTED)
+              itemCount:
+                type: integer
+              complete:
+                type: boolean
+              counts:
+                type: object
+                description: Rows by state (new, promoted, dismissed, gone)
+                additionalProperties:
+                  type: integer
 
     PromoteChecksRequest:
       type: object
@@ -20636,6 +24027,12 @@ components:
             period:
               type: string
               description: ISO 8601 duration (e.g. PT1M)
+        relations:
+          type: object
+          description: Per row uid, the relation to apply instead of the row's own. Only "autonomous" over a "depends" row.
+          additionalProperties:
+            type: string
+            enum: [autonomous]
 
     # Maintenance window schemas
     MaintenanceWindowOccurrence:
@@ -21638,6 +25035,72 @@ components:
             or one that would exceed 3 levels, is a 400 VALIDATION_ERROR.
 
     # Severity schemas
+    PrivateRegion:
+      type: object
+      required: [slug, name, emoji, region, agentCount, onlineAgentCount, state, livenessMonitorOff]
+      properties:
+        slug:
+          type: string
+          description: Identifier of the region in the organization. Checks target it as `@<slug>`.
+        name:
+          type: string
+        emoji:
+          type: string
+        region:
+          type: string
+          description: The fully-qualified region string stored on checks.
+        agentCount:
+          type: integer
+          description: Active agents serving this region.
+        onlineAgentCount:
+          type: integer
+          description: Active agents seen within the liveness window.
+        state:
+          type: string
+          enum: [online, degraded, offline, empty]
+          description: online (every active agent online), degraded (some), offline (none) or empty (no active agent).
+        livenessMonitor:
+          type: object
+          description: The check watching this region, when it has one.
+          properties:
+            uid:
+              type: string
+              format: uuid
+            slug:
+              type: string
+            enabled:
+              type: boolean
+            status:
+              type: string
+        livenessMonitorOff:
+          type: boolean
+          description: The organization turned the liveness monitor off (deleted or disabled it).
+        capabilities:
+          type: object
+          additionalProperties:
+            type: string
+            enum: ["yes", "no", "unknown"]
+          description: What the live agents of the region can do, e.g. `ipv6`.
+    CreatePrivateRegionRequest:
+      type: object
+      required: [slug]
+      properties:
+        slug:
+          type: string
+          description: Lowercase letters, digits and hyphens. Cannot change later.
+        name:
+          type: string
+          description: Display name. Defaults to the slug.
+        emoji:
+          type: string
+          description: Defaults to 🏠.
+    UpdatePrivateRegionRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        emoji:
+          type: string
     Severity:
       type: object
       required: [uid, slug, name, channels, isDefault, createdAt, updatedAt]
@@ -21878,6 +25341,12 @@ components:
         supportsTunnel:
           type: boolean
           description: The type can run through a tunnel — an ssh or socks5 check, possibly chained (`tunnelCheckUid`).
+        supportsDiscovery:
+          type: boolean
+          description: The type lists what its target holds (a docker check lists its containers) and accepts the `discovery` config key.
+        defaultGoneAfter:
+          type: integer
+          description: Default of `discovery.goneAfter` for the type. Absent on a type without discovery.
         supportsIpVersion:
           type: boolean
           description: The type honours the shared `ipVersion` key (auto/ipv4/ipv6).
@@ -22621,6 +26090,30 @@ components:
           description: >-
             How many members have no second factor: those the requirement
             blocks, or would block once turned on.
+        auditRetentionDays:
+          type: integer
+          description: >-
+            The effective audit log retention of the organization, in days. 0
+            when the server keeps every audit event for ever.
+          example: 730
+        auditRetentionSource:
+          type: string
+          enum: [organization, server]
+          description: >-
+            `organization` when an owner raised the retention, `server` when
+            the server window applies.
+        auditRetentionDefaultDays:
+          type: integer
+          description: >-
+            The server window (`SP_AUDIT_RETENTION_DAYS`), 0 for ever.
+          example: 365
+        auditRetentionMaxDays:
+          type: integer
+          description: >-
+            The highest retention an owner may set
+            (`SP_AUDIT_RETENTION_MAX_DAYS`, 1095 by default). Equal to the
+            server window when nothing can be raised.
+          example: 1095
 
     UpdateOrgSettingsRequest:
       type: object
@@ -22676,6 +26169,19 @@ components:
             who has none. Turning it off is refused with 409
             `TWO_FACTOR_ENFORCED_BY_SERVER` while the server-wide switch
             enforces it. Omit to leave unchanged.
+        auditRetentionDays:
+          type: integer
+          description: >-
+            Owners only: keeps the organization's audit events longer than
+            the server window. 0 removes the organization value (back to the
+            server window); otherwise above the server window and at most the
+            server maximum, else 400 `VALIDATION_ERROR` naming the allowed
+            range. A request carrying it from an admin who is not an owner is
+            refused with 403 and changes nothing. Lowering it makes older
+            events eligible at the next daily sweep, which cannot be undone.
+            Recorded as `org.audit_retention.changed`. Omit to leave
+            unchanged.
+          example: 730
 
     # Access review schemas
     AccessReviewUserRef:
@@ -22781,6 +26287,228 @@ components:
         generatedAt:
           type: string
           format: date-time
+
+    MonitoringCoverageReport:
+      type: object
+      required: [period, generatedAt, summary]
+      description: >-
+        Without `section`, every list is present. `checks`, `policies` and
+        `members` are a snapshot taken at `generatedAt`; `disabledChecks`
+        covers `period`.
+      properties:
+        period:
+          $ref: "#/components/schemas/MonitoringCoveragePeriod"
+        generatedAt:
+          type: string
+          format: date-time
+        summary:
+          $ref: "#/components/schemas/MonitoringCoverageSummary"
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/MonitoringCoverageCheck"
+        policies:
+          type: array
+          items:
+            $ref: "#/components/schemas/MonitoringCoveragePolicy"
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/MonitoringCoverageMember"
+        disabledChecks:
+          type: array
+          items:
+            $ref: "#/components/schemas/MonitoringCoverageDisabledCheck"
+
+    MonitoringCoveragePeriod:
+      type: object
+      required: [from, to]
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+
+    MonitoringCoverageSummary:
+      type: object
+      required: [checks, checksPaged, checksChannelOnly, checksUnrouted, policies, policiesWithGaps,
+        policiesReachingNobody, members, membersUnreached, checksDisabledInPeriod, disabledSecondsTotal]
+      properties:
+        checks:
+          type: integer
+        checksPaged:
+          type: integer
+        checksChannelOnly:
+          type: integer
+        checksUnrouted:
+          type: integer
+          description: Enabled checks whose incidents alert nobody (`routing` = `none`)
+        policies:
+          type: integer
+        policiesWithGaps:
+          type: integer
+        policiesReachingNobody:
+          type: integer
+        members:
+          type: integer
+        membersUnreached:
+          type: integer
+        checksDisabledInPeriod:
+          type: integer
+        disabledSecondsTotal:
+          type: integer
+          format: int64
+
+    MonitoringCoverageCheck:
+      type: object
+      required: [checkUid, name, type, routing, policySource, channels]
+      properties:
+        checkUid:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+        routing:
+          type: string
+          enum: [paged, channel_only, none]
+        policyUid:
+          type: string
+        policyName:
+          type: string
+        policySource:
+          type: string
+          enum: [check, group, org_default, ""]
+          description: Where the effective policy comes from (same precedence as incidents); empty when none
+        channels:
+          type: array
+          description: Names of the check's channels
+          items:
+            type: string
+        reason:
+          type: string
+          enum: [no_policy, policy_reaches_nobody, policy_reaches_no_person]
+          description: Why the check is not paged
+
+    MonitoringCoveragePolicy:
+      type: object
+      required: [policyUid, name, reachesPerson, reachesAnyone, gaps, usedBy, unused]
+      properties:
+        policyUid:
+          type: string
+        name:
+          type: string
+        reachesPerson:
+          type: boolean
+          description: At least one step reaches a live member
+        reachesAnyone:
+          type: boolean
+          description: At least one step reaches a person or an enabled integration
+        gaps:
+          type: array
+          items:
+            $ref: "#/components/schemas/MonitoringCoverageGap"
+        usedBy:
+          type: object
+          required: [checks, groups, orgDefault]
+          properties:
+            checks:
+              type: integer
+            groups:
+              type: integer
+            orgDefault:
+              type: boolean
+        unused:
+          type: boolean
+
+    MonitoringCoverageGap:
+      type: object
+      required: [step, kind, detail]
+      properties:
+        step:
+          type: integer
+          description: 1-based step number; 0 for a policy-wide gap
+        kind:
+          type: string
+          enum: [no_steps, empty_step, user_gone, schedule_gone, schedule_empty, schedule_not_started,
+            integration_off, severity_skips_people]
+        detail:
+          type: string
+
+    MonitoringCoverageMember:
+      type: object
+      required: [userUid, email, role, coveredBy, channels, emailFallbackOnly, unreached, hasUnusedMethods]
+      properties:
+        userUid:
+          type: string
+        email:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+        coveredBy:
+          type: string
+          enum: [org_default, some_checks, none]
+        channels:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemberChannelCoverage"
+        emailFallbackOnly:
+          type: boolean
+        unreached:
+          type: boolean
+          description: No live escalation policy pages this member
+        hasUnusedMethods:
+          type: boolean
+          description: Unreached, with a working personal channel besides email
+
+    MonitoringCoverageDisabledCheck:
+      type: object
+      required: [checkUid, name, disabledSeconds, currentlyDisabled, historyTruncated, intervals]
+      properties:
+        checkUid:
+          type: string
+        name:
+          type: string
+        disabledSeconds:
+          type: integer
+          format: int64
+          description: Seconds disabled inside the period
+        currentlyDisabled:
+          type: boolean
+        historyTruncated:
+          type: boolean
+        historyStartsAt:
+          type: string
+          format: date-time
+          description: The oldest kept version when `historyTruncated`; the time before it is not counted
+        notes:
+          type: string
+        intervals:
+          type: array
+          items:
+            type: object
+            required: [from, to, disabledBy, enabledBy]
+            properties:
+              from:
+                type: string
+                format: date-time
+                description: Clipped to the period start when the check was disabled earlier
+              to:
+                type: string
+                format: date-time
+                nullable: true
+                description: Null when still disabled at the end of the period
+              disabledBy:
+                type: string
+                description: Email of the author, or the change origin when there is no user
+              enabledBy:
+                type: string
+              startedBeforePeriod:
+                type: boolean
 
     # Invitation schemas
     CreateInvitationRequest:
