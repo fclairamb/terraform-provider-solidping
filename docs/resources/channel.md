@@ -28,6 +28,12 @@ resource "solidping_channel" "ops_webhook" {
     url     = "https://hooks.acme.com/solidping"
     headers = { "X-Source" = "solidping" }
   })
+
+  # Stream the organization's audit events to the webhook as well.
+  audit_stream = {
+    enabled    = true
+    categories = ["auth", "member", "integration", "org"]
+  }
 }
 
 # An ntfy topic, with its access token kept out of the readable settings.
@@ -62,6 +68,9 @@ variable "ntfy_token" {
 
 ### Optional
 
+- `audit_stream` (Attributes) Audit stream of the channel: the organization's audit events, delivered to the channel like notifications. Only `webhook`, `otlp-logs` and `syslog` channels can stream audit events.
+
+Omitting the block leaves the server value alone: the provider only writes what is here. Note that SolidPing gives an `otlp-logs` or `syslog` channel a default stream (enabled, all security and configuration families) even when the block is omitted — set `enabled = false` to turn it off. Disabling drains asynchronously: the server keeps delivering the events already queued and reports the stream as stopping until then; the provider reads it as disabled right away. Removing the block disables nothing. (see [below for nested schema](#nestedatt--audit_stream))
 - `enabled` (Boolean) Whether notifications are sent to this channel. Defaults to `true`.
 - `is_default` (Boolean) Whether new checks notify this channel by default.
 - `settings` (String) Type-specific settings, as a JSON object: `jsonencode({ url = "https://acme.com/hook" })`. Only the keys written here are compared with the server.
@@ -70,6 +79,14 @@ variable "ntfy_token" {
 ### Read-Only
 
 - `id` (String) UID of the channel.
+
+<a id="nestedatt--audit_stream"></a>
+### Nested Schema for `audit_stream`
+
+Optional:
+
+- `categories` (Set of String) Event families to stream. SolidPing 0.73 knows: `auth`, `member`, `integration`, `escalation_policy`, `oncall_schedule`, `status_page`, `maintenance_window`, `team`, `knowledge`, `config`, `org`, `agent`, `private_region` (the default selection), plus the operational `check`, `incident`, `statuspage`, `status_update`, `region` and `discovery`. Omitted on enable: the server applies its default selection, and a stream already configured keeps its own. The server sorts and de-duplicates the list.
+- `enabled` (Boolean) Whether audit events are streamed to the channel.
 
 ## Import
 

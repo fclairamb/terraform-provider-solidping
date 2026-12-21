@@ -275,6 +275,19 @@ func putStringSet(ctx context.Context, body client.Payload, key string, value ty
 	body[key] = values
 }
 
+// stringSet builds a set of strings from a server slice: nil becomes a null
+// set (no value), everything else the set of the values.
+func setFromStrings(ctx context.Context, values []string, diags *diag.Diagnostics) types.Set {
+	if values == nil {
+		return types.SetNull(types.StringType)
+	}
+
+	set, d := types.SetValueFrom(ctx, types.StringType, values)
+	diags.Append(d...)
+
+	return set
+}
+
 func addAPIError(diags *diag.Diagnostics, action string, err error) {
 	diags.AddError("SolidPing API error", fmt.Sprintf("Could not %s: %s", action, err.Error()))
 }

@@ -171,9 +171,6 @@ skipped:
 - reason: Public free tools.
   operations: [runTool]
 fields:
-  solidping_channel:
-    gaps:
-      auditStream: Audit stream settings of the channel (`audit_stream`).
   solidping_check:
     rename:
       connectionUids: channels
