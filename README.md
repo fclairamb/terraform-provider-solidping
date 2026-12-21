@@ -53,7 +53,8 @@ With OpenTofu, run the same with `tofu`.
 
 | Resource | Notes |
 |---|---|
-| `solidping_check` | Any check type. Type-specific settings in `config` (JSON), secrets in `config_sensitive`. Notification routing is declared with `channels`. |
+| `solidping_check` | Any check type. Type-specific settings in `config` (JSON), secrets in `config_sensitive`. Notification routing is declared with `channels`. Created from a check template with `template` (linked by default; `template_linked = false` detaches). |
+| `solidping_check_template` | A reusable check definition (type, config, period) checks are created from, with a visibility (`private`, `link`, `listed`). From a definition or from an existing check (`source_check_uid`). |
 | `solidping_channel` | Every channel type except Slack, which is created by installing the Slack app. |
 | `solidping_status_page` | The page itself, including its public refresh interval. |
 | `solidping_status_page_section` | A section and its components: a hand-curated list, or a selector. |
@@ -75,7 +76,11 @@ With OpenTofu, run the same with `tofu`.
 Data sources `solidping_check`, `solidping_channel`, `solidping_status_page`, `solidping_severity`,
 `solidping_team`, `solidping_escalation_policy` and `solidping_on_call_schedule` look up existing
 objects (by UID, slug or name where the server has one — escalation policies and schedules have no
-slug, so they are looked up by uid).
+slug, so they are looked up by uid). Data sources `solidping_shared_check_templates` and
+`solidping_shared_check_template` read the check templates shared on the instance (`link` or
+`listed` visibility) — public data, no token needed; the document and hash of the latter feed the
+`template_document` / `template_hash` attributes of `solidping_check` for a template served by
+another instance.
 
 Every resource is imported with `terraform import <address> <org>/<uid>` (a status page section with
 `<org>/<statusPageUid>/<sectionUid>`, an on-call schedule override with `<org>/<scheduleUid>/<overrideUid>`, the organization settings and default regions with `<org>`).

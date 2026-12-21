@@ -15,10 +15,12 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 
 	"github.com/solidping/terraform-provider-solidping/internal/client"
@@ -55,7 +57,31 @@ type checkModel struct {
 	Dependencies        types.Set            `tfsdk:"dependencies"`
 	Channels            types.Set            `tfsdk:"channels"`
 
+	Template         types.String         `tfsdk:"template"`
+	TemplateLinked   types.Bool           `tfsdk:"template_linked"`
+	TemplateDocument jsontypes.Normalized `tfsdk:"template_document"`
+	TemplateHash     types.String         `tfsdk:"template_hash"`
+	TemplateSource   types.Object         `tfsdk:"template_source"`
+
 	checkBehaviourModel
+}
+
+// templateSourceModel is one `template_source` value: the template the check
+// was made from, as the server wrote it.
+type templateSourceModel struct {
+	Kind  types.String `tfsdk:"kind"`
+	Ref   types.String `tfsdk:"ref"`
+	Hash  types.String `tfsdk:"hash"`
+	State types.String `tfsdk:"state"`
+}
+
+var templateSourceObjectType = types.ObjectType{
+	AttrTypes: map[string]attr.Type{
+		"kind":  types.StringType,
+		"ref":   types.StringType,
+		"hash":  types.StringType,
+		"state": types.StringType,
+	},
 }
 
 // dependencyElement is the shape of one `dependencies` entry as written in the
@@ -115,16 +141,26 @@ func (r *checkResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 				MarkdownDescription: "What this check monitors.",
 			},
 			"type": schema.StringAttribute{
-				Required: true,
+				Optional: true,
+				Computed: true,
 				MarkdownDescription: "Check type: `http`, `tcp`, `icmp`, `dns`, `ssl`, `heartbeat`, `domain`, ... " +
-					"(the full list is in the SolidPing documentation). Changing it replaces the check.",
-				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+					"(the full list is in the SolidPing documentation). Required unless the check is created from " +
+					"a template (with `template` or `template_document`): the type then comes from the template. " +
+					"Changing it replaces the check.",
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+					stringplanmodifier.RequiresReplace(),
+				},
+				Validators: []validator.String{checkTypeRequiredValidator{}},
 			},
 			"config": schema.StringAttribute{
 				CustomType: jsontypes.NormalizedType{},
-				Required:   true,
+				Optional:   true,
 				MarkdownDescription: "Type-specific configuration, as a JSON object: `jsonencode({ url = \"https://acme.com\" })`. " +
+					"Required unless the check is created from a template: the config is then merged over the " +
+					"template's (objects key by key, scalars and arrays replaced), so only what differs goes here. " +
 					"Only the keys written here are compared with the server, so defaults the server adds never show as drift.",
+				Validators: []validator.String{checkConfigRequiredValidator{}},
 			},
 			"config_sensitive": schema.StringAttribute{
 				CustomType: jsontypes.NormalizedType{},
@@ -244,6 +280,72 @@ func (r *checkResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 					},
 				},
 			},
+			"template": schema.StringAttribute{
+				Optional: true,
+				MarkdownDescription: "Create the check from a check template: `<org>/<slug>` of a `solidping_check_template` " +
+					"of this instance (the type, the period and the config of the template are the base of the check; " +
+					"`config` merges over the template's), or an https URL of a template document served by another " +
+					"instance — a URL needs `template_document` and `template_hash` (the answers of the " +
+					"`solidping_shared_check_template` data source of that instance). Changing it replaces the check.",
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				Validators:    []validator.String{checkTemplateRefValidator{}},
+			},
+			"template_linked": schema.BoolAttribute{
+				Optional: true,
+				Computed: true,
+				MarkdownDescription: "Whether the check stays linked to its template: the server then updates it when " +
+					"the template propagates (out of band; the provider never propagates). Defaults to `true` for a " +
+					"template of the organization (the server default when the attribute is omitted), `false` otherwise. " +
+					"Setting it to `false` detaches the check from the template in place: the check keeps a frozen copy " +
+					"of the template (see `template_source`) and the template no longer reaches it. Setting it back to " +
+					"`true` after a detach is refused: there is no attach API, create the check again.",
+				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+			},
+			"template_document": schema.StringAttribute{
+				CustomType: jsontypes.NormalizedType{},
+				Optional:   true,
+				MarkdownDescription: "The template document to create the check from, as a JSON object: the `document` " +
+					"of the `solidping_shared_check_template` data source (a template of another instance), or a pasted " +
+					"one. Needs `template_hash`, which the server verifies against the document it receives. Conflicts " +
+					"with a `template` reference written as `<org>/<slug>`. Changing it replaces the check.",
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				Validators:    []validator.String{checkTemplateDocumentValidator{}},
+			},
+			"template_hash": schema.StringAttribute{
+				Optional: true,
+				MarkdownDescription: "The hash returned with the template document (the `hash` of the " +
+					"`solidping_shared_check_template` data source). Required with `template_document`. " +
+					"Changing it replaces the check.",
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				Validators:    []validator.String{checkTemplateHashValidator{}},
+			},
+			"template_source": schema.SingleNestedAttribute{
+				Computed: true,
+				MarkdownDescription: "The template the check was made from, as the server wrote it: `kind` (`linked` " +
+					"while the template still reaches the check, `source` once detached or created unlinked), `ref` " +
+					"(`<org>/<slug>` or the URL), `hash` (the template hash at creation) and `state` (`upToDate`, " +
+					"`behind` the template, or `orphan` when the template no longer exists). A snapshot: the provider " +
+					"does not refresh `state`, which the server recomputes on its own — propagation is out of band, " +
+					"and an apply re-asserts nothing about it. Null on an ordinary check.",
+				Attributes: map[string]schema.Attribute{
+					"kind": schema.StringAttribute{
+						Computed:            true,
+						MarkdownDescription: "`linked` while the template still reaches the check, `source` once detached or created unlinked.",
+					},
+					"ref": schema.StringAttribute{
+						Computed:            true,
+						MarkdownDescription: "The template, as `<org>/<slug>` or an https URL.",
+					},
+					"hash": schema.StringAttribute{
+						Computed:            true,
+						MarkdownDescription: "The template hash at creation (64 hex characters).",
+					},
+					"state": schema.StringAttribute{
+						Computed:            true,
+						MarkdownDescription: "`upToDate` when the check's hash equals the template's current one, `behind` otherwise, `orphan` when the template no longer exists.",
+					},
+				},
+			},
 		},
 	}
 
@@ -306,7 +408,7 @@ func (r *checkResource) payload(
 
 	if state == nil {
 		// Create: optional fields are simply left out.
-		body["type"] = plan.Type.ValueString()
+		putString(body, "type", plan.Type)
 
 		putString(body, "description", plan.Description)
 		putString(body, "checkGroupUid", plan.CheckGroupUID)
@@ -323,7 +425,13 @@ func (r *checkResource) payload(
 	body["description"] = stringOrEmpty(plan.Description)
 	body["checkGroupUid"] = stringOrEmpty(plan.CheckGroupUID)
 	body["escalationPolicyUid"] = stringOrEmpty(plan.EscalationPolicyUID)
-	body["labels"] = labels
+
+	// The reserved template labels of a check made from a template are the
+	// server's bookkeeping: never replace them with the (possibly empty)
+	// managed labels.
+	if len(labels) > 0 || state.TemplateSource.IsNull() {
+		body["labels"] = labels
+	}
 
 	return body
 }
@@ -359,14 +467,22 @@ func (m *checkModel) apply(ctx context.Context, check *client.Check, diags *diag
 
 	m.Regions = list
 
-	if len(check.Labels) == 0 && (m.Labels.IsNull() || m.Labels.IsUnknown()) {
+	labels := check.Labels
+	if labels == nil {
+		labels = map[string]string{}
+	}
+
+	// The reserved template labels are the server's bookkeeping, not the
+	// user's: they never enter the managed `labels` attribute.
+	for k := range labels {
+		if strings.HasPrefix(k, "solidping-template") {
+			delete(labels, k)
+		}
+	}
+
+	if len(labels) == 0 && (m.Labels.IsNull() || m.Labels.IsUnknown()) {
 		m.Labels = types.MapNull(types.StringType)
 	} else {
-		labels := check.Labels
-		if labels == nil {
-			labels = map[string]string{}
-		}
-
 		mapValue, d := types.MapValueFrom(ctx, types.StringType, labels)
 		diags.Append(d...)
 
@@ -742,14 +858,39 @@ func (r *checkResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 
-	check, err := r.api.CreateCheck(ctx, body)
+	addTemplateCreateFields(body, &plan, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	var check *client.Check
+	var err error
+
+	if _, ok := body["template"]; ok {
+		check, err = r.api.CreateCheckFromTemplate(ctx, body)
+	} else {
+		check, err = r.api.CreateCheck(ctx, body)
+	}
+
 	if err != nil {
 		addAPIError(&resp.Diagnostics, "create the check", err)
 
 		return
 	}
 
+	// The write answers carry no template state (`upToDate`/`behind`): read
+	// the check back once, so the snapshot is complete.
+	if check.TemplateSource != nil {
+		if fresh, getErr := r.api.GetCheck(ctx, check.UID); getErr == nil {
+			check = fresh
+		}
+	}
+
 	plan.apply(ctx, check, &resp.Diagnostics)
+	applyTemplateAttrs(ctx, &plan, check.TemplateSource, plan.TemplateSource, &resp.Diagnostics)
+	plan.Template = config.Template
+	plan.TemplateDocument = config.TemplateDocument
+	plan.TemplateHash = config.TemplateHash
 
 	plan.Dependencies = r.finalizeDependencies(ctx, check.UID, plan.Dependencies, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
@@ -788,6 +929,7 @@ func (r *checkResource) Read(ctx context.Context, req resource.ReadRequest, resp
 
 	state.apply(ctx, check, &resp.Diagnostics)
 	state.Config = refreshJSONAttr(state.Config, "config", check.Config, check.ConfigPrivateKeys, &resp.Diagnostics)
+	applyTemplateAttrs(ctx, &state, check.TemplateSource, state.TemplateSource, &resp.Diagnostics)
 
 	if !state.Dependencies.IsNull() && !state.Dependencies.IsUnknown() {
 		deps, warnings, err := r.api.ListCheckDependencies(ctx, state.ID.ValueString())
@@ -843,6 +985,35 @@ func (r *checkResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 
+	// A check made from a template carries the template's own config keys: a
+	// PATCH replaces the whole config, so send the server's keys merged with
+	// the planned ones (the plan wins).
+	if !state.TemplateSource.IsNull() {
+		if current, getErr := r.api.GetCheck(ctx, state.ID.ValueString()); getErr == nil && current.Config != nil {
+			merged := make(map[string]any, len(current.Config)+len(body))
+
+			for k, v := range current.Config {
+				merged[k] = v
+			}
+
+			for k, v := range body["config"].(map[string]any) {
+				merged[k] = v
+			}
+
+			body["config"] = merged
+		}
+	}
+
+	// Setting `template_linked` back to `true` is refused: there is no attach
+	// API. Detaching is done in place, after the update.
+	if !plan.TemplateLinked.IsNull() && plan.TemplateLinked.ValueBool() && !state.TemplateLinked.IsNull() && !state.TemplateLinked.ValueBool() {
+		resp.Diagnostics.AddError("The check cannot be linked to a template again",
+			"`template_linked` was set to `false` and the check was detached from its template: there is "+
+				"no API to attach it again. Create a new check from the template instead.")
+
+		return
+	}
+
 	check, err := r.api.UpdateCheck(ctx, state.ID.ValueString(), body)
 	if err != nil {
 		addAPIError(&resp.Diagnostics, "update the check", err)
@@ -850,7 +1021,34 @@ func (r *checkResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 
+	if !plan.TemplateLinked.IsNull() && !plan.TemplateLinked.ValueBool() &&
+		!state.TemplateSource.IsNull() {
+		var before templateSourceModel
+
+		resp.Diagnostics.Append(state.TemplateSource.As(ctx, &before, basetypes.ObjectAsOptions{})...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+
+		if before.Kind.ValueString() == "linked" {
+			check, err = r.api.DetachTemplateLink(ctx, state.ID.ValueString())
+			if err != nil {
+				if client.IsConflict(err) {
+					// Already detached out of band: read the check as it is now.
+					check, err = r.api.GetCheck(ctx, state.ID.ValueString())
+				}
+
+				if err != nil {
+					addAPIError(&resp.Diagnostics, "detach the check from its template", err)
+
+					return
+				}
+			}
+		}
+	}
+
 	plan.apply(ctx, check, &resp.Diagnostics)
+	applyTemplateAttrs(ctx, &plan, check.TemplateSource, state.TemplateSource, &resp.Diagnostics)
 
 	plan.Dependencies = r.finalizeDependencies(ctx, state.ID.ValueString(), plan.Dependencies, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {

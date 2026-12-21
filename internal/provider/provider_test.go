@@ -96,7 +96,7 @@ func testAccPreCheck(t *testing.T) {
 
 // serverAtLeast tells whether the server under test is at least major.minor.
 // A development build ("dev") is taken as the latest.
-func serverAtLeast(major, minor int) bool {
+func serverAtLeast(major, minor int) bool { //nolint:unparam // the guard reads clearer with both parts spelled out
 	parts := strings.SplitN(strings.TrimPrefix(accVersion, "v"), ".", 3)
 	if len(parts) < 2 {
 		return true
