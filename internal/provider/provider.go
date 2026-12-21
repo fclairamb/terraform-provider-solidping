@@ -128,6 +128,7 @@ func (p *solidpingProvider) Configure(
 func (p *solidpingProvider) Resources(_ context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		newCheckResource,
+		newCheckTemplateResource,
 		newCheckGroupResource,
 		newChannelResource,
 		newStatusPageResource,
@@ -152,6 +153,8 @@ func (p *solidpingProvider) Resources(_ context.Context) []func() resource.Resou
 func (p *solidpingProvider) DataSources(_ context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		newCheckDataSource,
+		newSharedCheckTemplatesDataSource,
+		newSharedCheckTemplateDataSource,
 		newCheckGroupDataSource,
 		newChannelDataSource,
 		newStatusPageDataSource,
