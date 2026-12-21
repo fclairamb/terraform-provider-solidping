@@ -15,7 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 
-	"github.com/fclairamb/terraform-provider-solidping/internal/client"
+	"github.com/solidping/terraform-provider-solidping/internal/client"
 )
 
 // The display settings of a status page: maintenance windows shown, availability thresholds and

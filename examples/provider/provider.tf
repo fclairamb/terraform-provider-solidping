@@ -1,7 +1,7 @@
 terraform {
   required_providers {
     solidping = {
-      source = "fclairamb/solidping"
+      source = "solidping/solidping"
     }
   }
 }

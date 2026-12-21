@@ -14,7 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
-	"github.com/fclairamb/terraform-provider-solidping/internal/client"
+	"github.com/solidping/terraform-provider-solidping/internal/client"
 )
 
 var (

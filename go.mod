@@ -1,4 +1,4 @@
-module github.com/fclairamb/terraform-provider-solidping
+module github.com/solidping/terraform-provider-solidping
 
 go 1.27.4
 

@@ -12,7 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 
-	"github.com/fclairamb/terraform-provider-solidping/internal/client"
+	"github.com/solidping/terraform-provider-solidping/internal/client"
 )
 
 // Acceptance tests run against a real SolidPing server (see README, "Developing"):

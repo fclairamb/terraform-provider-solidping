@@ -8,7 +8,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 
-	"github.com/fclairamb/terraform-provider-solidping/internal/provider"
+	"github.com/solidping/terraform-provider-solidping/internal/provider"
 )
 
 //go:generate go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs generate --provider-name solidping
@@ -23,7 +23,7 @@ func main() {
 	flag.Parse()
 
 	opts := providerserver.ServeOpts{
-		Address: "registry.terraform.io/fclairamb/solidping",
+		Address: "registry.terraform.io/solidping/solidping",
 		Debug:   debug,
 	}
 
