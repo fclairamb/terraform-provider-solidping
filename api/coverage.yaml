@@ -36,6 +36,7 @@ covered:
   solidping_severity: [createSeverity, getSeverity, updateSeverity, deleteSeverity]
   solidping_slo: [createSlo, getSlo, updateSlo, deleteSlo, listSloAlertPolicies, getSloAlertPolicy, updateSloAlertPolicy]
   solidping_status_page: [createStatusPage, getStatusPage, updateStatusPage, deleteStatusPage]
+  solidping_status_page_kiosk_token: [getStatusPage, generateStatusPageKioskToken, revokeStatusPageKioskToken]
   solidping_status_page_section: [listStatusPageSections, createStatusPageSection, getStatusPageSection,
     updateStatusPageSection, deleteStatusPageSection, listStatusPageResources, createStatusPageResource,
     updateStatusPageResource, deleteStatusPageResource, reorderStatusPageResources]
@@ -54,8 +55,6 @@ gaps:
   operations: [listIntegrationIdentities, setIntegrationIdentity, deleteIntegrationIdentity]
 - note: Status page subscribers, webhook endpoints included (#57).
   operations: [listStatusPageSubscribers, subscribeToStatusPage, createStatusPageEndpointSubscriber, removeStatusPageSubscriber]
-- note: Status page kiosk token (#58).
-  operations: [generateStatusPageKioskToken, revokeStatusPageKioskToken]
 - note: 'Server-wide settings of a self-hosted instance (super admin): system parameters and regions (#59).'
   operations: [listSystemParameters, getSystemParameter, setSystemParameter, deleteSystemParameter, getSystemRegions,
     setSystemRegions]

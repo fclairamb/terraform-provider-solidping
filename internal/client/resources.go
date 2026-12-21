@@ -227,6 +227,8 @@ type StatusPage struct {
 	MaintenancePastDays     int64              `json:"maintenancePastDays"`
 	MaintenanceUpcomingDays int64              `json:"maintenanceUpcomingDays"`
 	Settings                StatusPageSettings `json:"settings"`
+	// HasKioskToken is an admin-only field: it never reaches a public payload.
+	HasKioskToken bool `json:"hasKioskToken,omitempty"`
 }
 
 // CreateStatusPage creates a status page.
@@ -253,6 +255,28 @@ func (c *Client) UpdateStatusPage(ctx context.Context, uid string, body Payload)
 // DeleteStatusPage deletes a status page.
 func (c *Client) DeleteStatusPage(ctx context.Context, uid string) error {
 	return c.do(ctx, http.MethodDelete, c.orgPath("status-pages", uid), nil, nil)
+}
+
+// KioskTokenResponse is the mint response of a status page's kiosk token. The
+// plaintext token is shown once: the server stores only its hash and never
+// returns it again.
+type KioskTokenResponse struct {
+	Token         string `json:"token"`
+	HasKioskToken bool   `json:"hasKioskToken"`
+}
+
+// GenerateStatusPageKioskToken mints (or regenerates) the kiosk token of a
+// status page. Minting when a token exists replaces it immediately.
+func (c *Client) GenerateStatusPageKioskToken(ctx context.Context, uid string) (*KioskTokenResponse, error) {
+	var out KioskTokenResponse
+
+	return &out, c.do(ctx, http.MethodPost, c.orgPath("status-pages", uid, "kiosk-token"), nil, &out)
+}
+
+// RevokeStatusPageKioskToken revokes the kiosk token of a status page. It is
+// idempotent: revoking a page that has none succeeds.
+func (c *Client) RevokeStatusPageKioskToken(ctx context.Context, uid string) error {
+	return c.do(ctx, http.MethodDelete, c.orgPath("status-pages", uid, "kiosk-token"), nil, nil)
 }
 
 // SectionSelector is the dynamic-membership rule of a section.
