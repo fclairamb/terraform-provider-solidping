@@ -146,6 +146,8 @@ func (p *solidpingProvider) Resources(_ context.Context) []func() resource.Resou
 		newPrivateRegionResource,
 		newOrgSettingsResource,
 		newOrgDefaultRegionsResource,
+		newSystemParameterResource,
+		newSystemRegionsResource,
 	}
 }
 

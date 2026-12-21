@@ -71,6 +71,8 @@ With OpenTofu, run the same with `tofu`.
 | `solidping_private_region` | Private location agents run checks from (`@slug`). |
 | `solidping_org_settings` | Settings of the organization: two-factor requirement, session length, default escalation policy, reminders, status page embedding. |
 | `solidping_org_default_regions` | Regions a check created without `regions` runs from. |
+| `solidping_system_parameter` | Server-wide `${param:KEY}` values of a self-hosted instance (super admin); secret values are write-only. |
+| `solidping_system_regions` | Cloud region list of a self-hosted instance and its system default regions (super admin). |
 
 Data sources `solidping_check`, `solidping_channel`, `solidping_status_page`, `solidping_severity`,
 `solidping_team`, `solidping_escalation_policy` and `solidping_on_call_schedule` look up existing
