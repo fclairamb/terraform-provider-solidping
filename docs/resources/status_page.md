@@ -64,6 +64,8 @@ variable "status_page_password" {
 - `publish_degraded` (Boolean) Also publish degraded incidents automatically. Defaults to `false`.
 - `refresh_interval_seconds` (Number) How often the public page refreshes itself, in seconds: `0` (off), `15`, `30` (the default), `60` or `300`. Requires SolidPing 0.69 or later.
 - `show_availability` (Boolean) Show the availability bars. Defaults to `true`.
+- `show_past_incidents` (Boolean) Show the past incidents history on the public page. Requires SolidPing 0.73 or later. Defaults to `true`.
+- `show_recent_updates` (Boolean) Show the recent updates timeline on the public page. Requires SolidPing 0.73 or later. Defaults to `true`.
 - `show_response_time` (Boolean) Show the response-time charts. Defaults to `true`.
 - `show_subscriptions` (Boolean) Show the subscription widget (email and RSS/Atom) on the public page. Defaults to `true`.
 - `slug` (String) URL-friendly identifier, unique in the organization. Derived from `name` when omitted.

@@ -183,6 +183,8 @@ func (c *Client) DeleteChannel(ctx context.Context, uid string) error {
 // a write never round-trips them.
 type StatusPageSettings struct {
 	Subscriptions *SubscriptionsSettings `json:"subscriptions,omitempty"`
+	RecentUpdates *RecentUpdatesSettings `json:"recentUpdates,omitempty"`
+	PastIncidents *PastIncidentsSettings `json:"pastIncidents,omitempty"`
 	Availability  *AvailabilitySettings  `json:"availability,omitempty"`
 	Theme         map[string]any         `json:"theme,omitempty"`
 }
@@ -199,6 +201,19 @@ type AvailabilitySettings struct {
 // RSS/Atom). The widget is shown by default: a nil section and Hidden=false
 // both mean "shown"; only Hidden=true removes it.
 type SubscriptionsSettings struct {
+	Hidden bool `json:"hidden,omitempty"`
+}
+
+// RecentUpdatesSettings is the "Recent updates" timeline of the public page.
+// Like SubscriptionsSettings, a nil section and Hidden=false both mean shown.
+type RecentUpdatesSettings struct {
+	Hidden bool `json:"hidden,omitempty"`
+}
+
+// PastIncidentsSettings is the past-incidents history section of the public
+// page. Like SubscriptionsSettings, a nil section and Hidden=false both mean
+// shown.
+type PastIncidentsSettings struct {
 	Hidden bool `json:"hidden,omitempty"`
 }
 

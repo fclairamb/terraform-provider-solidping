@@ -41,6 +41,8 @@ type statusPageModel struct {
 	ShowAvailability        types.Bool   `tfsdk:"show_availability"`
 	ShowResponseTime        types.Bool   `tfsdk:"show_response_time"`
 	ShowSubscriptions       types.Bool   `tfsdk:"show_subscriptions"`
+	ShowRecentUpdates       types.Bool   `tfsdk:"show_recent_updates"`
+	ShowPastIncidents       types.Bool   `tfsdk:"show_past_incidents"`
 	HistoryPeriod           types.String `tfsdk:"history_period"`
 	Language                types.String `tfsdk:"language"`
 	AutoPublish             types.Bool   `tfsdk:"auto_publish"`
@@ -125,6 +127,10 @@ func (r *statusPageResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"show_response_time": serverDefaultBool("Show the response-time charts. Defaults to `true`."),
 			"show_subscriptions": serverDefaultBool(
 				"Show the subscription widget (email and RSS/Atom) on the public page. Defaults to `true`."),
+			"show_recent_updates": serverDefaultBool(
+				"Show the recent updates timeline on the public page. Requires SolidPing 0.73 or later. Defaults to `true`."),
+			"show_past_incidents": serverDefaultBool(
+				"Show the past incidents history on the public page. Requires SolidPing 0.73 or later. Defaults to `true`."),
 			"history_period": schema.StringAttribute{
 				Optional:            true,
 				Computed:            true,
@@ -204,7 +210,9 @@ func (r *statusPageResource) payload(
 	putBool(body, "isDefault", plan.IsDefault)
 	putBool(body, "showAvailability", plan.ShowAvailability)
 	putBool(body, "showResponseTime", plan.ShowResponseTime)
-	putSubscriptionsSettings(body, plan.ShowSubscriptions)
+	putSettingsSection(body, "subscriptions", plan.ShowSubscriptions)
+	putSettingsSection(body, "recentUpdates", plan.ShowRecentUpdates)
+	putSettingsSection(body, "pastIncidents", plan.ShowPastIncidents)
 	putString(body, "historyPeriod", plan.HistoryPeriod)
 	putString(body, "language", plan.Language)
 	putBool(body, "autoPublish", plan.AutoPublish)
@@ -255,18 +263,32 @@ func (r *statusPageResource) payload(
 	return body
 }
 
-// putSubscriptionsSettings writes the page's visitor-subscription widget flag. The
-// server stores the toggle inverted (`settings.subscriptions.hidden`) and PATCHes
-// `settings` section by section, so writing only `subscriptions` leaves the other
-// sections (branding, theme, availability) untouched.
-func putSubscriptionsSettings(body client.Payload, showSubscriptions types.Bool) {
-	if showSubscriptions.IsNull() || showSubscriptions.IsUnknown() {
+// settingsSections returns the `settings` object of a status page body, creating it when missing, so
+// that every settings section merges into the same object instead of clobbering its siblings (the
+// server PATCHes `settings` section by section and keeps the absent ones).
+func settingsSections(body client.Payload) client.Payload {
+	settings, _ := body["settings"].(client.Payload)
+	if settings == nil {
+		settings = client.Payload{}
+		body["settings"] = settings
+	}
+
+	return settings
+}
+
+// putSettingsSection writes a shown/hidden toggle of the public page. The
+// server stores the toggles inverted (`settings.<section>.hidden`) and PATCHes
+// `settings` section by section, so writing only one section leaves the others
+// (subscriptions, recentUpdates, pastIncidents, availability, theme) untouched.
+// An omitted attribute means "leave the section as the server has it" (shown by
+// default); hiding then showing sends `hidden: false`, which the server reads
+// as shown again.
+func putSettingsSection(body client.Payload, section string, show types.Bool) {
+	if show.IsNull() || show.IsUnknown() {
 		return
 	}
 
-	body["settings"] = client.Payload{
-		"subscriptions": client.Payload{"hidden": !showSubscriptions.ValueBool()},
-	}
+	settingsSections(body)[section] = client.Payload{"hidden": !show.ValueBool()}
 }
 
 func (m *statusPageModel) apply(ctx context.Context, page *client.StatusPage, diags *diag.Diagnostics) {
@@ -281,6 +303,10 @@ func (m *statusPageModel) apply(ctx context.Context, page *client.StatusPage, di
 	m.ShowResponseTime = types.BoolValue(page.ShowResponseTime)
 	m.ShowSubscriptions = types.BoolValue(
 		page.Settings.Subscriptions == nil || !page.Settings.Subscriptions.Hidden)
+	m.ShowRecentUpdates = types.BoolValue(
+		page.Settings.RecentUpdates == nil || !page.Settings.RecentUpdates.Hidden)
+	m.ShowPastIncidents = types.BoolValue(
+		page.Settings.PastIncidents == nil || !page.Settings.PastIncidents.Hidden)
 	m.HistoryPeriod = types.StringValue(page.HistoryPeriod)
 	m.Language = types.StringValue(page.Language)
 	m.AutoPublish = types.BoolValue(page.AutoPublish)

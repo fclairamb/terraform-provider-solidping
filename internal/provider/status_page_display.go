@@ -90,17 +90,14 @@ func statusPageDisplayAttributes() map[string]schema.Attribute {
 }
 
 // putDisplaySettings adds the display fields to a create (state == nil) or update payload,
-// alongside the `subscriptions` section show_subscriptions may already have written.
+// alongside the settings sections the show_* toggles may already have written.
 func putDisplaySettings(
 	ctx context.Context, body client.Payload, config, state *statusPageDisplayModel, diags *diag.Diagnostics,
 ) {
 	putInt(body, "maintenancePastDays", config.MaintenancePastDays)
 	putInt(body, "maintenanceUpcomingDays", config.MaintenanceUpcomingDays)
 
-	settings, _ := body["settings"].(client.Payload)
-	if settings == nil {
-		settings = client.Payload{}
-	}
+	settings := client.Payload{}
 
 	if !config.Availability.IsNull() && !config.Availability.IsUnknown() {
 		var a availabilityModel
@@ -123,7 +120,10 @@ func putDisplaySettings(
 	}
 
 	if len(settings) > 0 {
-		body["settings"] = settings
+		target := settingsSections(body)
+		for section, value := range settings {
+			target[section] = value
+		}
 	}
 }
 
