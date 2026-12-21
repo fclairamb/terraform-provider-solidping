@@ -66,6 +66,8 @@ With OpenTofu, run the same with `tofu`.
 | `solidping_on_call_schedule_override` | A one-off override: one user takes the page for a fixed window. |
 | `solidping_severity` | Severity of the incident lifecycle, with its notification channels and the default. |
 | `solidping_team` | Organization members and their view/edit access to check groups. |
+| `solidping_member` | One member of the organization (an existing SolidPing user) and its role. |
+| `solidping_invitation` | A pending invitation to join the organization; the invite URL is shown once and lives in the state. |
 | `solidping_event_feed` | Atom feed of events; the secret and URL are shown once and live in the state. |
 | `solidping_org_parameter` | `${param:KEY}` values; secret values are write-only. |
 | `solidping_private_region` | Private location agents run checks from (`@slug`). |

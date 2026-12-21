@@ -29,6 +29,8 @@ covered:
     enableOncallIcalFeed, disableOncallIcalFeed, rotateOncallIcalFeed]
   solidping_on_call_schedule_override: [listOncallOverrides, createOncallOverride, deleteOncallOverride]
   solidping_org_default_regions: [getOrgDefaultRegions, setOrgDefaultRegions]
+  solidping_member: [listMembers, addMember, getMember, updateMember, removeMember]
+  solidping_invitation: [listInvitations, createInvitation, deleteInvitation]
   solidping_org_parameter: [listOrgParameters, getOrgParameter, setOrgParameter, deleteOrgParameter]
   solidping_org_settings: [getOrgSettings, updateOrgSettings]
   solidping_private_region: [listPrivateRegions, createPrivateRegion, updatePrivateRegion, deletePrivateRegion]
@@ -45,9 +47,6 @@ covered:
 gaps:
 - note: Organization profile (name) and logo (#53).
   operations: [updateOrgProfile, uploadOrgLogo, deleteOrgLogo]
-- note: 'Organization members and invitations: solidping_member, solidping_invitation (#54).'
-  operations: [listMembers, addMember, getMember, updateMember, removeMember, listInvitations, createInvitation,
-    deleteInvitation]
 - note: 'API tokens of the organization: a solidping_api_token resource (#55).'
   operations: [listOrgTokens, createToken, revokeToken]
 - note: Link between SolidPing users and their identity in an integration (Slack user id, ...) (#56).
@@ -190,6 +189,9 @@ fields:
   solidping_org_settings:
     gaps:
       auditRetentionDays: Audit log retention raised by the organization (`audit_retention_days`).
+  solidping_invitation:
+    skip:
+      app: Legacy dashboard selector; both values produce the same link.
   solidping_status_page:
     skip:
       checkUids: Seeds the default section at creation; sections are managed with solidping_status_page_section.
