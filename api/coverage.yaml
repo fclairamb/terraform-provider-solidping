@@ -43,29 +43,29 @@ covered:
   solidping_team: [createTeam, getTeam, updateTeam, deleteTeam, addTeamMember, removeTeamMember, setTeamLink,
     removeTeamLink]
 gaps:
-- note: Organization profile (name) and logo.
+- note: Organization profile (name) and logo (#53).
   operations: [updateOrgProfile, uploadOrgLogo, deleteOrgLogo]
-- note: 'Organization members and invitations: solidping_member, solidping_invitation.'
+- note: 'Organization members and invitations: solidping_member, solidping_invitation (#54).'
   operations: [listMembers, addMember, getMember, updateMember, removeMember, listInvitations, createInvitation,
     deleteInvitation]
-- note: 'API tokens of the organization: a solidping_api_token resource.'
+- note: 'API tokens of the organization: a solidping_api_token resource (#55).'
   operations: [listOrgTokens, createToken, revokeToken]
-- note: Link between SolidPing users and their identity in an integration (Slack user id, ...).
+- note: Link between SolidPing users and their identity in an integration (Slack user id, ...) (#56).
   operations: [listIntegrationIdentities, setIntegrationIdentity, deleteIntegrationIdentity]
-- note: Status page subscribers, webhook endpoints included.
+- note: Status page subscribers, webhook endpoints included (#57).
   operations: [listStatusPageSubscribers, subscribeToStatusPage, createStatusPageEndpointSubscriber, removeStatusPageSubscriber]
-- note: Status page kiosk token.
+- note: Status page kiosk token (#58).
   operations: [generateStatusPageKioskToken, revokeStatusPageKioskToken]
-- note: 'Server-wide settings of a self-hosted instance (super admin): system parameters and regions.'
+- note: 'Server-wide settings of a self-hosted instance (super admin): system parameters and regions (#59).'
   operations: [listSystemParameters, getSystemParameter, setSystemParameter, deleteSystemParameter, getSystemRegions,
     setSystemRegions]
-- note: 'AI agent (A2A) integration tokens: a solidping_agent_token resource.'
+- note: 'AI agent (A2A) integration tokens: a solidping_agent_token resource (#52).'
   operations: [listAgentTokens, createAgentToken, revokeAgentToken, listAgentTokensViaChannel, createAgentTokenViaChannel,
     revokeAgentTokenViaChannel]
-- note: 'Check templates: save a check as a template, create or link checks from it, propagate it and set its visibility.'
+- note: 'Check templates: save a check as a template, create or link checks from it, propagate it and set its visibility (#50).'
   operations: [listSharedTemplates, getSharedTemplate, resolveTemplate, createCheckFromTemplate, saveCheckAsTemplate,
     downloadTemplateDocument, listTemplateLinkedChecks, propagateTemplate, setTemplateVisibility, detachTemplateLink]
-- note: 'Knowledge entries (context, notes, runbooks): a solidping_knowledge resource.'
+- note: 'Knowledge entries (context, notes, runbooks): a solidping_knowledge resource (#51).'
   operations: [listKnowledge, createKnowledge, getKnowledge, updateKnowledge, deleteKnowledge]
 skipped:
 - reason: Read-only listings with no data source yet (the resources look items up by uid or slug).
