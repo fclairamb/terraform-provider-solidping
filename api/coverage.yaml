@@ -23,6 +23,7 @@ covered:
   solidping_check_group: [createCheckGroup, getCheckGroup, updateCheckGroup, deleteCheckGroup]
   solidping_escalation_policy: [createEscalationPolicy, getEscalationPolicy, updateEscalationPolicy, deleteEscalationPolicy]
   solidping_event_feed: [listEventFeeds, createEventFeed, rotateEventFeed, revokeEventFeed]
+  solidping_api_token: [listOrgTokens, createToken, revokeToken]
   solidping_maintenance_window: [createMaintenanceWindow, getMaintenanceWindow, updateMaintenanceWindow,
     deleteMaintenanceWindow, listMaintenanceWindowChecks, setMaintenanceWindowChecks]
   solidping_on_call_schedule: [createOncallSchedule, getOncallSchedule, updateOncallSchedule, deleteOncallSchedule,
@@ -48,8 +49,6 @@ gaps:
 - note: 'Organization members and invitations: solidping_member, solidping_invitation (#54).'
   operations: [listMembers, addMember, getMember, updateMember, removeMember, listInvitations, createInvitation,
     deleteInvitation]
-- note: 'API tokens of the organization: a solidping_api_token resource (#55).'
-  operations: [listOrgTokens, createToken, revokeToken]
 - note: Link between SolidPing users and their identity in an integration (Slack user id, ...) (#56).
   operations: [listIntegrationIdentities, setIntegrationIdentity, deleteIntegrationIdentity]
 - note: Status page subscribers, webhook endpoints included (#57).
