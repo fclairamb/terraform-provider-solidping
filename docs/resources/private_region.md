@@ -44,11 +44,17 @@ output "region_ref" {
 ### Read-Only
 
 - `agent_count` (Number) Number of agents enrolled in the region.
+- `agents_with_region_key` (Number) Number of active agents advertising the current shared region key.
 - `capabilities` (Map of String) Capability support per agent capability (`unknown`, `supported`, ...).
+- `checks_needing_reseal` (Number) Number of sealed checks in the region not sealed to the current shared region key.
 - `id` (String) Slug of the region.
-- `key_mode` (String) Region key distribution mode (`perAgent`, ...).
+- `key_mode` (String) Region key distribution mode: `perAgent` or `shared`.
 - `online_agent_count` (Number) Number of agents currently online in the region.
 - `region` (String) Region reference used in checks: `@<slug>`.
+- `region_key_classic` (Boolean) True when the shared region key is a classic (non-post-quantum) X25519 key.
+- `region_key_created_at` (String) When the shared region key was set, when one is set.
+- `region_key_fingerprint` (String) Fingerprint of the shared region key, when one is set.
+- `region_key_recipient` (String) Public recipient (`age1pq1…`) of the shared region key, when one is set.
 - `state` (String) Operational state of the region (`empty`, `active`, ...).
 
 ## Import
