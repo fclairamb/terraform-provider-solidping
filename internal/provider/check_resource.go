@@ -21,7 +21,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 
-	"github.com/fclairamb/terraform-provider-solidping/internal/client"
+	"github.com/solidping/terraform-provider-solidping/internal/client"
 )
 
 var (

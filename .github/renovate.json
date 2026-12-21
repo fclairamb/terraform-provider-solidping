@@ -32,7 +32,7 @@
     },
     {
       "description": "A SolidPing release (GNUmakefile SOLIDPING_VERSION): api-spec.yml commits the new api/openapi.yaml to the PR, then TestAPICoverage fails while an operation or a request field of the new API is not classified in api/coverage.yaml. Labels: `automerge` (green means nothing new is left undecided), `autopilot` (the autopilot tick classifies the new operations, and implements them, when CI fails). Must stay AFTER the automerge rules: the last matching rule wins.",
-      "matchDepNames": ["fclairamb/solidping"],
+      "matchDepNames": ["solidping/solidping"],
       "addLabels": ["solidping-bump", "automerge", "autopilot"],
       "semanticCommitType": "chore",
       "semanticCommitScope": "api",

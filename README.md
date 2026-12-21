@@ -7,7 +7,7 @@ status pages, maintenance windows, escalation policies and on-call schedules.
 terraform {
   required_providers {
     solidping = {
-      source = "fclairamb/solidping"
+      source = "solidping/solidping"
     }
   }
 }
@@ -37,6 +37,17 @@ resource "solidping_status_page_section" "core" {
 
 The token is an organization-scoped personal access token, created in the dashboard or with
 `POST /api/v1/orgs/{org}/tokens`.
+
+## Moving from fclairamb/solidping
+
+Up to v0.2.0 the provider was published as `fclairamb/solidping`. Those versions stay
+downloadable. To move to `solidping/solidping`, change `source` and run once:
+
+```bash
+terraform state replace-provider fclairamb/solidping solidping/solidping
+```
+
+With OpenTofu, run the same with `tofu`.
 
 ## What it manages
 

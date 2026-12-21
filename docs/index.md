@@ -18,7 +18,7 @@ The provider talks to one organization of one SolidPing server, with an organiza
 terraform {
   required_providers {
     solidping = {
-      source = "fclairamb/solidping"
+      source = "solidping/solidping"
     }
   }
 }
