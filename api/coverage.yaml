@@ -187,9 +187,7 @@ fields:
   solidping_maintenance_window:
     skip:
       slug: Manifest key written by `sp apply` at creation; it cannot be updated.
-  solidping_org_settings:
-    gaps:
-      auditRetentionDays: Audit log retention raised by the organization (`audit_retention_days`).
+  solidping_org_settings: {}
   solidping_status_page:
     skip:
       checkUids: Seeds the default section at creation; sections are managed with solidping_status_page_section.

@@ -4,14 +4,14 @@ page_title: "solidping_org_settings Resource - solidping"
 subcategory: ""
 description: |-
   The settings of the provider's organization. There is one per organization: declare it once.
-  Creating the resource takes the settings over, destroying it only removes it from the state: the settings keep their last value. An attribute left out of the configuration keeps the value the server has, except session_max_duration_seconds and default_escalation_policy_uid, which are cleared when left out. Org admins only.
+  Creating the resource takes the settings over, destroying it only removes it from the state: the settings keep their last value. An attribute left out of the configuration keeps the value the server has, except session_max_duration_seconds, default_escalation_policy_uid and audit_retention_days, which are cleared when left out. Org admins only.
 ---
 
 # solidping_org_settings (Resource)
 
 The settings of the provider's organization. There is one per organization: declare it once.
 
-Creating the resource takes the settings over, destroying it only removes it from the state: the settings keep their last value. An attribute left out of the configuration keeps the value the server has, except `session_max_duration_seconds` and `default_escalation_policy_uid`, which are cleared when left out. Org admins only.
+Creating the resource takes the settings over, destroying it only removes it from the state: the settings keep their last value. An attribute left out of the configuration keeps the value the server has, except `session_max_duration_seconds`, `default_escalation_policy_uid` and `audit_retention_days`, which are cleared when left out. Org admins only.
 
 ## Example Usage
 
@@ -32,6 +32,7 @@ resource "solidping_org_settings" "this" {
   session_max_duration_seconds      = 604800
   default_escalation_policy_uid     = solidping_escalation_policy.default.id
   reminder_interval_seconds         = 3600
+  audit_retention_days              = 730
   status_page_allowed_embed_origins = ["https://intranet.acme.com"]
   require_two_factor                = true
 }
@@ -42,6 +43,7 @@ resource "solidping_org_settings" "this" {
 
 ### Optional
 
+- `audit_retention_days` (Number) How long the organization keeps its audit events, in days, beyond the server window. Owners only. Must be above `audit_retention_default_days` and at most `audit_retention_max_days`, so a server that keeps every event for ever or allows no raise refuses it. Omitted: the server window applies. Lowering it makes older events eligible at the server's next daily sweep, which cannot be undone.
 - `availability_exclude_maintenance` (Boolean) Leave the results recorded during a maintenance window out of the availability of the dashboard, the API, the badges and the uptime report. Status pages and SLOs have their own setting. Defaults to `true`.
 - `default_escalation_policy_uid` (String) Escalation policy of the checks that have none of their own, through their group or themselves. Omitted: those checks notify their channels only.
 - `registration_email_pattern` (String) Regular expression: a user who signs up with a matching email joins the organization. `""` turns it off.
@@ -53,6 +55,10 @@ resource "solidping_org_settings" "this" {
 
 ### Read-Only
 
+- `audit_retention_default_days` (Number) The server window, in days: the lowest audit retention an owner may set.
+- `audit_retention_effective_days` (Number) The audit retention in force: `audit_retention_days` when the organization raised it, else the server window.
+- `audit_retention_max_days` (Number) The highest audit retention an owner may set, in days. Equal to `audit_retention_default_days` when nothing can be raised.
+- `audit_retention_source` (String) `organization` when the organization raised the audit retention, `server` when the server window applies.
 - `id` (String) The organization slug.
 - `inheriting_check_count` (Number) How many checks use `default_escalation_policy_uid`.
 - `members_without_two_factor` (Number) How many members have no second factor.

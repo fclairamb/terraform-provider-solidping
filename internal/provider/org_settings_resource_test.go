@@ -46,6 +46,7 @@ resource "solidping_org_settings" "test" {
   traceroute_on_failure             = false
   availability_exclude_maintenance  = false
   reminder_interval_seconds         = 3600
+  audit_retention_days              = 730
   status_page_allowed_embed_origins = ["https://intranet.acme.com", "https://*.acme.com"]
   require_two_factor                = false
 `),
@@ -58,6 +59,11 @@ resource "solidping_org_settings" "test" {
 					resource.TestCheckResourceAttr(name, "traceroute_on_failure", "false"),
 					resource.TestCheckResourceAttr(name, "availability_exclude_maintenance", "false"),
 					resource.TestCheckResourceAttr(name, "reminder_interval_seconds", "3600"),
+					resource.TestCheckResourceAttr(name, "audit_retention_days", "730"),
+					resource.TestCheckResourceAttr(name, "audit_retention_effective_days", "730"),
+					resource.TestCheckResourceAttr(name, "audit_retention_source", "organization"),
+					resource.TestCheckResourceAttrSet(name, "audit_retention_default_days"),
+					resource.TestCheckResourceAttrSet(name, "audit_retention_max_days"),
 					resource.TestCheckResourceAttr(name, "status_page_allowed_embed_origins.#", "2"),
 					resource.TestCheckResourceAttr(name, "require_two_factor", "false"),
 					resource.TestCheckResourceAttrSet(name, "inheriting_check_count"),
@@ -72,8 +78,8 @@ resource "solidping_org_settings" "test" {
 				ImportStateVerifyIgnore: []string{"inheriting_check_count", "members_without_two_factor"},
 			},
 			{
-				// The defaults of a new organization; the session duration and the policy are cleared
-				// by leaving them out.
+				// The defaults of a new organization; the session duration, the policy and the audit
+				// retention are cleared by leaving them out.
 				Config: config(`
   registration_email_pattern        = ""
   traceroute_on_failure             = true
@@ -85,6 +91,10 @@ resource "solidping_org_settings" "test" {
 					resource.TestCheckResourceAttr(name, "registration_email_pattern", ""),
 					resource.TestCheckNoResourceAttr(name, "session_max_duration_seconds"),
 					resource.TestCheckNoResourceAttr(name, "default_escalation_policy_uid"),
+					resource.TestCheckNoResourceAttr(name, "audit_retention_days"),
+					resource.TestCheckResourceAttr(name, "audit_retention_source", "server"),
+					resource.TestCheckResourceAttrPair(name, "audit_retention_effective_days",
+						name, "audit_retention_default_days"),
 					resource.TestCheckResourceAttr(name, "traceroute_on_failure", "true"),
 					resource.TestCheckResourceAttr(name, "reminder_interval_seconds", "0"),
 					resource.TestCheckResourceAttr(name, "status_page_allowed_embed_origins.#", "0"),

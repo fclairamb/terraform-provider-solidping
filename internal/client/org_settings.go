@@ -6,7 +6,9 @@ import (
 )
 
 // OrgSettings are the organization-wide settings. The session duration and
-// the default escalation policy are omitted when unset.
+// the default escalation policy are omitted when unset. The audit log
+// retention comes with the window it is measured against (Source, DefaultDays
+// and MaxDays).
 type OrgSettings struct {
 	RegistrationEmailPattern         string   `json:"registrationEmailPattern"`
 	SessionMaxDurationSeconds        *int64   `json:"sessionMaxDurationSeconds"`
@@ -19,6 +21,10 @@ type OrgSettings struct {
 	RequireTwoFactor                 bool     `json:"requireTwoFactor"`
 	RequireTwoFactorEnforcedByServer bool     `json:"requireTwoFactorEnforcedByServer"`
 	MembersWithoutTwoFactor          int64    `json:"membersWithoutTwoFactor"`
+	AuditRetentionDays               int64    `json:"auditRetentionDays"`
+	AuditRetentionSource             string   `json:"auditRetentionSource"`
+	AuditRetentionDefaultDays        int64    `json:"auditRetentionDefaultDays"`
+	AuditRetentionMaxDays            int64    `json:"auditRetentionMaxDays"`
 }
 
 // GetOrgSettings reads the organization settings.
@@ -29,8 +35,8 @@ func (c *Client) GetOrgSettings(ctx context.Context) (*OrgSettings, error) {
 }
 
 // UpdateOrgSettings patches the organization settings. Omitted fields are
-// unchanged; an empty pattern, a zero session duration and an empty policy
-// UID clear their setting.
+// unchanged; an empty pattern, a zero session duration, an empty policy UID
+// and a zero audit retention clear their setting.
 func (c *Client) UpdateOrgSettings(ctx context.Context, body Payload) (*OrgSettings, error) {
 	var out OrgSettings
 

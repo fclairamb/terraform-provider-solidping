@@ -43,6 +43,11 @@ type orgSettingsModel struct {
 	RequireTwoFactorEnforcedByServer types.Bool   `tfsdk:"require_two_factor_enforced_by_server"`
 	MembersWithoutTwoFactor          types.Int64  `tfsdk:"members_without_two_factor"`
 	InheritingCheckCount             types.Int64  `tfsdk:"inheriting_check_count"`
+	AuditRetentionDays               types.Int64  `tfsdk:"audit_retention_days"`
+	AuditRetentionEffectiveDays      types.Int64  `tfsdk:"audit_retention_effective_days"`
+	AuditRetentionSource             types.String `tfsdk:"audit_retention_source"`
+	AuditRetentionDefaultDays        types.Int64  `tfsdk:"audit_retention_default_days"`
+	AuditRetentionMaxDays            types.Int64  `tfsdk:"audit_retention_max_days"`
 }
 
 func newOrgSettingsResource() resource.Resource { return &orgSettingsResource{} }
@@ -57,8 +62,8 @@ func (r *orgSettingsResource) Schema(_ context.Context, _ resource.SchemaRequest
 			"declare it once.\n\n" +
 			"Creating the resource takes the settings over, destroying it only removes it from the state: " +
 			"the settings keep their last value. An attribute left out of the configuration keeps the value " +
-			"the server has, except `session_max_duration_seconds` and `default_escalation_policy_uid`, which " +
-			"are cleared when left out. Org admins only.",
+			"the server has, except `session_max_duration_seconds`, `default_escalation_policy_uid` and " +
+			"`audit_retention_days`, which are cleared when left out. Org admins only.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:            true,
@@ -136,6 +141,34 @@ func (r *orgSettingsResource) Schema(_ context.Context, _ resource.SchemaRequest
 				Computed:            true,
 				MarkdownDescription: "How many checks use `default_escalation_policy_uid`.",
 			},
+			"audit_retention_days": schema.Int64Attribute{
+				Optional: true,
+				MarkdownDescription: "How long the organization keeps its audit events, in days, beyond " +
+					"the server window. Owners only. Must be above `audit_retention_default_days` and at " +
+					"most `audit_retention_max_days`, so a server that keeps every event for ever or " +
+					"allows no raise refuses it. Omitted: the server window applies. Lowering it makes " +
+					"older events eligible at the server's next daily sweep, which cannot be undone.",
+				Validators: []validator.Int64{int64validator.AtLeast(1)},
+			},
+			"audit_retention_effective_days": schema.Int64Attribute{
+				Computed: true,
+				MarkdownDescription: "The audit retention in force: `audit_retention_days` when the " +
+					"organization raised it, else the server window.",
+			},
+			"audit_retention_source": schema.StringAttribute{
+				Computed: true,
+				MarkdownDescription: "`organization` when the organization raised the audit retention, " +
+					"`server` when the server window applies.",
+			},
+			"audit_retention_default_days": schema.Int64Attribute{
+				Computed:            true,
+				MarkdownDescription: "The server window, in days: the lowest audit retention an owner may set.",
+			},
+			"audit_retention_max_days": schema.Int64Attribute{
+				Computed: true,
+				MarkdownDescription: "The highest audit retention an owner may set, in days. Equal to " +
+					"`audit_retention_default_days` when nothing can be raised.",
+			},
 		},
 	}
 }
@@ -146,6 +179,11 @@ func (r *orgSettingsResource) Configure(_ context.Context, req resource.Configur
 
 // payload builds the PATCH body. The two-factor requirement is only sent when
 // it changes: the server checks the caller's own second factor on each write.
+// The audit retention is only sent when it is configured, or as zero when the
+// attribute is removed after having been set: the server refuses the field
+// from a non-owner, so an omitted attribute must leave it out entirely (not
+// send zero on every write). The session duration is always sent: zero clears
+// the override, as an empty policy UID clears theirs.
 func (m *orgSettingsModel) payload(ctx context.Context, prior *orgSettingsModel, diags *diag.Diagnostics) client.Payload {
 	body := client.Payload{
 		"sessionMaxDurationSeconds":  int64(0),
@@ -158,6 +196,13 @@ func (m *orgSettingsModel) payload(ctx context.Context, prior *orgSettingsModel,
 	putBool(body, "availabilityExcludeMaintenance", m.AvailabilityExcludeMaintenance)
 	putInt(body, "reminderIntervalSeconds", m.ReminderIntervalSeconds)
 	putStringSet(ctx, body, "statusPageAllowedEmbedOrigins", m.StatusPageAllowedEmbedOrigins, diags)
+
+	switch {
+	case !m.AuditRetentionDays.IsNull() && !m.AuditRetentionDays.IsUnknown():
+		body["auditRetentionDays"] = m.AuditRetentionDays.ValueInt64()
+	case prior != nil && !prior.AuditRetentionDays.IsNull():
+		body["auditRetentionDays"] = int64(0)
+	}
 
 	if !m.RequireTwoFactor.IsNull() && !m.RequireTwoFactor.IsUnknown() &&
 		(prior == nil || !m.RequireTwoFactor.Equal(prior.RequireTwoFactor)) {
@@ -184,6 +229,15 @@ func (m *orgSettingsModel) apply(org string, settings *client.OrgSettings, diags
 	m.RequireTwoFactorEnforcedByServer = types.BoolValue(settings.RequireTwoFactorEnforcedByServer)
 	m.MembersWithoutTwoFactor = types.Int64Value(settings.MembersWithoutTwoFactor)
 	m.InheritingCheckCount = types.Int64Value(settings.InheritingCheckCount)
+	m.AuditRetentionEffectiveDays = types.Int64Value(settings.AuditRetentionDays)
+	m.AuditRetentionSource = types.StringValue(settings.AuditRetentionSource)
+	m.AuditRetentionDefaultDays = types.Int64Value(settings.AuditRetentionDefaultDays)
+	m.AuditRetentionMaxDays = types.Int64Value(settings.AuditRetentionMaxDays)
+	if settings.AuditRetentionSource == "organization" {
+		m.AuditRetentionDays = types.Int64Value(settings.AuditRetentionDays)
+	} else {
+		m.AuditRetentionDays = types.Int64Null()
+	}
 
 	origins := settings.StatusPageAllowedEmbedOrigins
 	if origins == nil {
