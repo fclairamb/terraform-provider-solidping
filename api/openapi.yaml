@@ -1530,7 +1530,7 @@ paths:
         `preferences` sets the language and timezone the server writes this
         user's emails in, and the dashboard's availability window. Every field
         is optional (a preferences-only body is valid); an empty string clears
-        one. `400 VALIDATION_ERROR` for a locale outside en, fr, de, es, zh, ru, pl, ja, ko, it, pt-BR,
+        one. `400 VALIDATION_ERROR` for a locale outside en, fr, de, es, zh, ru, pl, ja, ko, it, uk, pt-BR,
         pt-PT (a full tag such as `fr-FR` is accepted and stored as `fr`), a timezone the
         IANA database does not know, or a dashboard window other than 24h, 7d,
         30d.
@@ -3184,6 +3184,85 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /api/v1/orgs/{org}/checks/recent-failures:
+    get:
+      tags: [Checks]
+      summary: Checks with a failed run lately, one row per check
+      operationId: listRecentFailures
+      description: >-
+        One entry per check that had a failed run (a raw result in `down`,
+        `timeout` or `error`) in the last 24 hours, or in the raw results
+        retention when it is shorter (`window.hours`), whether or not an
+        incident opened. Checks without an active incident come first, then the
+        others, each part by latest failure first. Runs recorded during a
+        maintenance window are left out when the organization excludes
+        maintenance from availability (the default), so `failureCount` can be
+        lower than the number of failed runs on the check page. Non-deleted,
+        non-internal checks matching the list filters; check templates and
+        samples that never worked are left out.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+        - name: q
+          in: query
+          required: false
+          description: Search on the check name and slug, as on the list endpoint.
+          schema:
+            type: string
+        - name: status
+          in: query
+          required: false
+          description: >-
+            Filter by the current check status, as on the list endpoint
+            (comma-separated). An unknown token is a 400 validation error.
+          schema:
+            type: string
+        - name: type
+          in: query
+          required: false
+          description: Filter by check types (comma-separated), as on the list endpoint.
+          schema:
+            type: string
+        - name: checkGroupUid
+          in: query
+          required: false
+          description: >-
+            Keep the checks of this group and of its sub-groups; `none` keeps
+            the ungrouped checks.
+          schema:
+            type: string
+        - name: labels
+          in: query
+          required: false
+          description: Filter by labels (format key1:value1,key2:value2 for AND logic).
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: Number of checks returned. Above 50 is clamped to 50.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+      responses:
+        "200":
+          description: The checks with a failed run
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecentFailuresResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          description: Organization not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /api/v1/orgs/{org}/checks/{slug}:
     put:
       tags: [Checks]
@@ -3395,7 +3474,9 @@ paths:
         The v2 export document with `checks`, `channels`, `maintenanceWindows`
         and `statusPages`, a starting point for `sp apply`, with the knowledge
         of each check (`knowledge`) and check group (`groups`). Channel secrets are
-        never exported (`secrets: stripped`). Admin only.
+        never exported (`secrets: stripped`); the credential part of a webhook URL
+        and the values of a webhook's plain `headers` are replaced by `…`, which an
+        apply reads as "keep the stored value". Admin only.
       operationId: exportManifest
       security:
         - bearerAuth: []
@@ -7878,6 +7959,84 @@ paths:
       responses:
         "204":
           description: Backlog skipped
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/orgs/{org}/integrations/telegram-bot/find-chats:
+    post:
+      tags: [Channels]
+      summary: List the chats a Telegram bot recently heard from
+      description: >-
+        Admin only. Reads the bot's pending updates (`getUpdates`, without
+        consuming them or changing any bot setting) so the chat ID does not
+        have to be found by hand. The settings may not be saved yet. With
+        `integrationUid` (a `telegram-bot` integration of this organization),
+        an empty `bot_token` means the stored one. Always returns 200 for a
+        Bot API failure; inspect `success`. A bot that has a webhook, or is
+        polled by another program, answers `TELEGRAM_WEBHOOK_ACTIVE`.
+      operationId: findTelegramChats
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrgPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                settings:
+                  type: object
+                  additionalProperties: true
+                  description: Only `bot_token` is read.
+                integrationUid:
+                  type: string
+      responses:
+        "200":
+          description: Lookup outcome
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  botUsername:
+                    type: string
+                  chats:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, type, title]
+                      properties:
+                        id:
+                          type: string
+                          description: Value for the `chat_id` setting
+                        type:
+                          type: string
+                          description: private, group, supergroup or channel
+                        title:
+                          type: string
+                  code:
+                    type: string
+                    enum:
+                      - TELEGRAM_CHAT_IS_BOT
+                      - TELEGRAM_CHAT_NOT_FOUND
+                      - TELEGRAM_BOT_BLOCKED
+                      - TELEGRAM_UNAUTHORIZED
+                      - TELEGRAM_RATE_LIMITED
+                      - TELEGRAM_UNREACHABLE
+                      - TELEGRAM_WEBHOOK_ACTIVE
+                  error:
+                    type: string
         "400":
           $ref: "#/components/responses/ValidationError"
         "401":
@@ -15810,7 +15969,7 @@ components:
       type: object
       description: >
         Hand-written text in other languages, keyed by UI language code (`en`,
-        `fr`, `de`, `es`, `zh`, `ru`, `pl`, `ja`, `ko`, `it`, `pt-BR`, `pt-PT`). The literal `title` /
+        `fr`, `de`, `es`, `zh`, `ru`, `pl`, `ja`, `ko`, `it`, `uk`, `pt-BR`, `pt-PT`). The literal `title` /
         `bodyMarkdown` stay the status
         page's own language, so the page's language is rejected as a key. An
         entry is complete or absent: an empty `title` is a VALIDATION_ERROR, and
@@ -16921,7 +17080,7 @@ components:
       properties:
         locale:
           type: string
-          enum: [en, fr, de, es, zh, ru, pl, ja, ko, it, pt-BR, pt-PT]
+          enum: [en, fr, de, es, zh, ru, pl, ja, ko, it, uk, pt-BR, pt-PT]
           description: Language of the user's emails. Omitted when not set.
         timezone:
           type: string
@@ -16950,7 +17109,7 @@ components:
       properties:
         locale:
           type: string
-          description: en, fr, de, es, zh, ru, pl, ja, ko, it, pt-BR or pt-PT. A full BCP 47 tag (fr-FR) is stored as its language; Portuguese has two variants and a bare pt (or pt-AO) resolves to pt-PT.
+          description: en, fr, de, es, zh, ru, pl, ja, ko, it, uk, pt-BR or pt-PT. A full BCP 47 tag (fr-FR) is stored as its language; Portuguese has two variants and a bare pt (or pt-AO) resolves to pt-PT.
           example: fr
         timezone:
           type: string
@@ -18414,6 +18573,102 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CheckListItem"
+
+    RecentFailuresResponse:
+      type: object
+      required: [data, total, window]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/RecentFailuresCheck"
+        total:
+          type: integer
+          description: Number of checks with a failed run, before `limit`.
+        window:
+          type: object
+          required: [periodStartAfter, hours]
+          properties:
+            periodStartAfter:
+              type: string
+              format: date-time
+            hours:
+              type: integer
+
+    RecentFailuresCheck:
+      type: object
+      required:
+        - checkUid
+        - checkName
+        - checkSlug
+        - checkType
+        - checkStatus
+        - checkEnabled
+        - failureCount
+        - incident
+        - failures
+      properties:
+        checkUid:
+          type: string
+        checkName:
+          type: string
+        checkSlug:
+          type: string
+        checkType:
+          type: string
+        checkStatus:
+          type: string
+          description: The check's current status.
+        checkEnabled:
+          type: boolean
+        failureCount:
+          type: integer
+          description: All the failed runs of the window; one run in one region counts for one.
+        incident:
+          nullable: true
+          description: >-
+            The most recent incident of the check open at some point in the
+            window, null for a failure that opened none.
+          allOf:
+            - $ref: "#/components/schemas/RecentFailuresIncident"
+        failures:
+          type: array
+          description: The last 5 failed runs, newest first.
+          items:
+            $ref: "#/components/schemas/RecentFailuresRun"
+
+    RecentFailuresIncident:
+      type: object
+      required: [uid, number, state]
+      properties:
+        uid:
+          type: string
+        number:
+          type: integer
+          format: int64
+        state:
+          type: string
+          enum: [active, resolved]
+
+    RecentFailuresRun:
+      type: object
+      required: [uid, periodStart, status]
+      properties:
+        uid:
+          type: string
+        periodStart:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [down, timeout, error]
+        failureReason:
+          type: string
+        region:
+          type: string
+        durationMs:
+          type: number
+          format: float
 
     CheckStats:
       type: object
@@ -21483,10 +21738,19 @@ components:
           description: Optional human-readable success note
         code:
           type: string
-          enum: [INTEGRATION_MISCONFIGURED]
+          enum:
+            - INTEGRATION_MISCONFIGURED
+            - TELEGRAM_CHAT_IS_BOT
+            - TELEGRAM_CHAT_NOT_FOUND
+            - TELEGRAM_BOT_BLOCKED
+            - TELEGRAM_UNAUTHORIZED
+            - TELEGRAM_RATE_LIMITED
+            - TELEGRAM_UNREACHABLE
           description: >-
-            Set when nothing was sent because a required setting is missing
-            (a configuration error, not a delivery failure).
+            INTEGRATION_MISCONFIGURED when nothing was sent because a required
+            setting is missing (a configuration error, not a delivery
+            failure). The TELEGRAM_* values name why a `telegram-bot` test
+            was refused. Absent for any other failure.
         missingSetting:
           type: string
           description: Human name of the missing setting (e.g. "API token") when code is INTEGRATION_MISCONFIGURED
@@ -21755,6 +22019,9 @@ components:
           description: History window (24h, 7d, 30d, 90d)
         language:
           type: string
+          description: >-
+            Default language of the public page. Absent means unset: the public page
+            follows the visitor's browser language.
         autoPublish:
           type: boolean
           description: >-
@@ -22378,14 +22645,18 @@ components:
           enum: [investigating, identified, monitoring, resolved, maintenance, info]
           description: >-
             The first four also advance the publication's state, so the header
-            and the timeline can never disagree.
+            and the timeline can never disagree. `resolved` without a
+            `bodyMarkdown` on an open publication posts a standard recovery
+            message in the page's language.
         title:
           type: string
           maxLength: 200
         bodyMarkdown:
           type: string
           maxLength: 16384
-          description: Required unless the update changes components.
+          description: >-
+            Required unless the update changes components or resolves an open
+            publication.
         components:
           type: array
           description: >-
@@ -22694,6 +22965,10 @@ components:
           type: string
         language:
           type: string
+          description: >-
+            Default language of the public page (e.g. "fr", "pt-BR"). Omitted or ""
+            means the visitor's browser language, and English for the messages the
+            server writes itself.
         autoPublish:
           type: boolean
           description: >-
@@ -22825,6 +23100,15 @@ components:
           type: string
         language:
           type: string
+          nullable: true
+          # Without it the Go client sends "language": null for an unset field.
+          x-omitempty: true
+          description: >-
+            The default language of the public page. A code (e.g. "fr", "pt-BR")
+            sets it; null or "" clears it, and the page then follows the visitor's
+            browser language; omitting the field leaves it unchanged. Messages the
+            server writes itself (automatic incident text, subscriber emails) use
+            this language, or English when unset.
         autoPublish:
           type: boolean
           description: >-
@@ -22885,6 +23169,7 @@ components:
         customDomain:
           type: string
           nullable: true
+          x-omitempty: true
           description: >-
             Set/change the custom domain (non-empty), or clear it (null or "").
             Omit the field to leave the domain unchanged. Setting a new domain
