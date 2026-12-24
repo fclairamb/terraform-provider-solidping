@@ -134,6 +134,7 @@ variable "monitor_password" {
 - `fail_quorum` (String) How many regions must be failing before the check is down and an incident opens: `default` (all regions for one or two, a majority for three or more), `all`, `majority`, or a number of regions from `1` to `100` written as a string (`"2"`). Fewer failing regions make a regional issue, with no incident.
 - `flap_backoff_factor` (Number) Flapping protection: each flap multiplies the recovery time needed before an incident resolves by this factor. `1` turns it off. Defaults to the server default.
 - `flapping_window_seconds` (Number) Flapping protection: rolling window, in seconds, over which flaps are counted. `0` turns adaptive recovery off. Defaults to the server default.
+- `inverted` (Boolean) Whether the result of the check is inverted, for something that must stay closed, unreachable or off: up reports as down, down and timeout report as up, a warning reports as down, an error stays an error. A change applies from the next result. Defaults to `false`. Requires SolidPing 0.76 or later.
 - `labels` (Map of String) Key-value labels, used to filter checks and to feed status-page section selectors.
 - `max_recovery_multiplier` (Number) Flapping protection: cap of the recovery time, as a multiple of the base recovery period. Defaults to the server default.
 - `name` (String) Display name. Derived from the target by the server when omitted.

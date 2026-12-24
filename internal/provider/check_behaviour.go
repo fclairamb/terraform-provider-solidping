@@ -21,12 +21,13 @@ import (
 	"github.com/solidping/terraform-provider-solidping/internal/client"
 )
 
-// The incident behaviour of a check: degraded detection, multi-region quorum, flapping
+// The incident behaviour of a check: inverted result, degraded detection, multi-region quorum, flapping
 // protection, placement pool and spread, reminders and traceroute.
 
 var failQuorumRegexp = regexp.MustCompile(`^(default|all|majority|[1-9][0-9]?|100)$`)
 
 type checkBehaviourModel struct {
+	Inverted                types.Bool   `tfsdk:"inverted"`
 	DegradedEnabled         types.Bool   `tfsdk:"degraded_enabled"`
 	DegradedFailures        types.Int64  `tfsdk:"degraded_failures"`
 	DegradedFailuresWindow  types.Int64  `tfsdk:"degraded_failures_window"`
@@ -56,6 +57,15 @@ func serverDefaultedInt(description string, minimum int64) schema.Int64Attribute
 
 func checkBehaviourAttributes() map[string]schema.Attribute {
 	return map[string]schema.Attribute{
+		"inverted": schema.BoolAttribute{
+			Optional: true,
+			Computed: true,
+			MarkdownDescription: "Whether the result of the check is inverted, for something that must stay closed, " +
+				"unreachable or off: up reports as down, down and timeout report as up, a warning reports as down, an " +
+				"error stays an error. A change applies from the next result. Defaults to `false`. Requires SolidPing " +
+				"0.76 or later.",
+			PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+		},
 		"degraded_enabled": schema.BoolAttribute{
 			Optional: true,
 			Computed: true,
@@ -125,6 +135,7 @@ func checkBehaviourAttributes() map[string]schema.Attribute {
 // server-defaulted ones are sent when the configuration sets them; the optional ones are cleared
 // on update when the configuration drops them.
 func putBehaviour(ctx context.Context, body client.Payload, config, state *checkBehaviourModel, diags *diag.Diagnostics) {
+	putBool(body, "inverted", config.Inverted)
 	putBool(body, "degradedEnabled", config.DegradedEnabled)
 	putInt(body, "degradedFailures", config.DegradedFailures)
 	putInt(body, "degradedFailuresWindow", config.DegradedFailuresWindow)
@@ -175,6 +186,7 @@ func putBehaviour(ctx context.Context, body client.Payload, config, state *check
 
 // applyBehaviour copies the server answer into the model.
 func (m *checkBehaviourModel) applyBehaviour(ctx context.Context, check *client.Check, diags *diag.Diagnostics) {
+	m.Inverted = types.BoolValue(check.Inverted)
 	m.DegradedEnabled = types.BoolValue(check.DegradedEnabled)
 	m.DegradedFailures = types.Int64Value(check.DegradedFailures)
 	m.DegradedFailuresWindow = types.Int64Value(check.DegradedFailuresWindow)
