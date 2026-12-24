@@ -1296,7 +1296,7 @@ paths:
   /api/v1/auth/login:
     post:
       tags: [Authentication]
-      summary: Login with email/password
+      summary: Login with an email address or username, and a password
       operationId: login
       requestBody:
         required: true
@@ -1499,7 +1499,7 @@ paths:
       summary: Update the authenticated user's profile
       operationId: updateMe
       description: |
-        Updates the display name and, optionally, the sign-in email.
+        Updates the display name and, optionally, the sign-in email and username.
 
         Changing `email` requires `currentPassword`. The address is trimmed
         and lowercased, the account's email verification is cleared, every
@@ -1514,10 +1514,23 @@ paths:
         `409 CONFLICT` when another account already uses the address. Records
         `auth.email_changed` in each of the user's organizations.
 
+        `username` sets an optional name accepted at sign-in instead of the
+        email: 3 to 32 characters among a-z, 0-9, `.`, `_` and `-`, starting
+        and ending with a letter or a digit, trimmed and lowercased. An empty
+        string clears it, absent or null leaves it alone, and the current value
+        is a no-op. It needs no password. Refusals: `400 VALIDATION_ERROR` for
+        a name outside that grammar or a reserved one (`admin`, `root`,
+        `support`..., open to super admins only), `409 CONFLICT` when another
+        account uses it, `429 RATE_LIMITED` after 10 attempts to set one within
+        an hour, `403 PAT_FORBIDDEN` for a personal access token,
+        `403 IMPERSONATION_FORBIDDEN` for an impersonation token and
+        `403 DEMO_READ_ONLY` for the shared demo account. Records
+        `auth.username_changed` in each of the user's organizations.
+
         `preferences` sets the language and timezone the server writes this
         user's emails in, and the dashboard's availability window. Every field
         is optional (a preferences-only body is valid); an empty string clears
-        one. `400 VALIDATION_ERROR` for a locale outside en, fr, de, es, zh, ru, pl, pt-BR,
+        one. `400 VALIDATION_ERROR` for a locale outside en, fr, de, es, zh, ru, pl, ja, ko, it, pt-BR,
         pt-PT (a full tag such as `fr-FR` is accepted and stored as `fr`), a timezone the
         IANA database does not know, or a dashboard window other than 24h, 7d,
         30d.
@@ -1545,6 +1558,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
     delete:
       tags: [Authentication]
       summary: Delete the authenticated user's account
@@ -1595,7 +1610,8 @@ paths:
       operationId: exportMe
       description: |
         Returns the personal data held about the caller as JSON, served as a
-        file download (GDPR rights of access and portability): profile,
+        file download (GDPR rights of access and portability): profile
+        (email, username, name, sign-in settings),
         organizations and roles, notification contacts, linked identity
         providers, passkeys, tokens and their dates, preferences and signup
         attribution. Never includes a secret: no password hash, 2FA seed,
@@ -14234,7 +14250,7 @@ paths:
           in: query
           required: false
           description: >-
-            Case-insensitive substring match on email or name. A literal `%`
+            Case-insensitive substring match on email, username or name. A literal `%`
             or `_` is matched literally, never as a wildcard.
           schema:
             type: string
@@ -15794,7 +15810,7 @@ components:
       type: object
       description: >
         Hand-written text in other languages, keyed by UI language code (`en`,
-        `fr`, `de`, `es`, `zh`, `ru`, `pl`, `pt-BR`, `pt-PT`). The literal `title` /
+        `fr`, `de`, `es`, `zh`, `ru`, `pl`, `ja`, `ko`, `it`, `pt-BR`, `pt-PT`). The literal `title` /
         `bodyMarkdown` stay the status
         page's own language, so the page's language is rejected as a key. An
         entry is complete or absent: an empty `title` is a VALIDATION_ERROR, and
@@ -16342,8 +16358,9 @@ components:
                 type: string
                 enum: [imported_env]
                 description: >
-                  imported_env for the secret imported from SP_AUTH_JWT_SECRET
-                  (or the one an older version stored), which only verifies.
+                  imported_env for the secret a v0.73.0 to v0.76.x release
+                  imported from SP_AUTH_JWT_SECRET (or the one an older version
+                  stored), which only verifies, until it expires.
                   Absent for a key the server generated.
               active:
                 type: boolean
@@ -16638,7 +16655,9 @@ components:
           description: Organization slug (optional, defaults to user's most recent org)
         email:
           type: string
-          format: email
+          description: >-
+            Email address or username. An email address always wins over a
+            username when both match.
         password:
           type: string
           minLength: 8
@@ -16845,6 +16864,9 @@ components:
         email:
           type: string
           format: email
+        username:
+          type: string
+          description: Optional sign-in name, accepted instead of the email. Omitted when unset.
         name:
           type: string
         avatarUrl:
@@ -16899,7 +16921,7 @@ components:
       properties:
         locale:
           type: string
-          enum: [en, fr, de, es, zh, ru, pl, pt-BR, pt-PT]
+          enum: [en, fr, de, es, zh, ru, pl, ja, ko, it, pt-BR, pt-PT]
           description: Language of the user's emails. Omitted when not set.
         timezone:
           type: string
@@ -16928,7 +16950,7 @@ components:
       properties:
         locale:
           type: string
-          description: en, fr, de, es, zh, ru, pl, pt-BR or pt-PT. A full BCP 47 tag (fr-FR) is stored as its language; Portuguese has two variants and a bare pt (or pt-AO) resolves to pt-PT.
+          description: en, fr, de, es, zh, ru, pl, ja, ko, it, pt-BR or pt-PT. A full BCP 47 tag (fr-FR) is stored as its language; Portuguese has two variants and a bare pt (or pt-AO) resolves to pt-PT.
           example: fr
         timezone:
           type: string
@@ -17351,6 +17373,14 @@ components:
         currentPassword:
           type: string
           description: The account's current password, required to change the email.
+        username:
+          type: string
+          nullable: true
+          description: >-
+            New sign-in username: 3 to 32 characters among a-z, 0-9, dot,
+            underscore and hyphen, starting and ending with a letter or a
+            digit. Trimmed and lowercased. Absent or null leaves it alone, an
+            empty string clears it.
         preferences:
           $ref: "#/components/schemas/UpdatePreferencesRequest"
 
@@ -27647,6 +27677,9 @@ components:
           type: string
         email:
           type: string
+        username:
+          type: string
+          description: Optional sign-in name. Omitted when unset.
         name:
           type: string
         avatarUrl:
