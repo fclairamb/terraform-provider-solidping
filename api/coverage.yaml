@@ -80,12 +80,13 @@ skipped:
 - reason: One-off actions and runtime views of a check, not configuration.
   operations: [aiCheckContract, aiCheckGenerate, approveCheckVersion, cancelCheckRun, captureCheckScreenshot,
     checkTestRun, cloneCheck, diffCheckVersion, getCheckRun, getCheckStats, getCheckVersion, listCheckCrawlReports,
-    listCheckScreenshots, listCheckVersions, listVendorStatusComponents, rejectCheckVersion, resetCheckHistory,
-    restoreCheckVersion, rotateHeartbeatToken, runCheckNow, validateCheck]
+    listCheckScreenshots, listCheckVersions, listRecentFailures, listVendorStatusComponents, rejectCheckVersion,
+    resetCheckHistory, restoreCheckVersion, rotateHeartbeatToken, runCheckNow, validateCheck]
 - reason: One-off actions and runtime views of other objects.
-  operations: [addMemberContact, completeAccessReview, getAccessReview, getSloBurndown, getSloHistory,
-    getSloStatus, listMemberCoverage, orgEventFeed, previewOncallSchedule, resolveA2AAgentCard, rotateChannelSecret,
-    sendMemberPagingNudge, syncIntegrationIdentities, testChannel, testReportSchedule, verifyStatusPageCustomDomain]
+  operations: [addMemberContact, completeAccessReview, findTelegramChats, getAccessReview, getSloBurndown,
+    getSloHistory, getSloStatus, listMemberCoverage, orgEventFeed, previewOncallSchedule, resolveA2AAgentCard,
+    rotateChannelSecret, sendMemberPagingNudge, syncIntegrationIdentities, testChannel, testReportSchedule,
+    verifyStatusPageCustomDomain]
 - reason: Audit stream delivery actions (retry, skip the backlog, send a test event), not configuration.
   operations: [retryAuditStream, skipAuditStream, testAuditStream, retryAuditStreamViaIntegrations,
     skipAuditStreamViaIntegrations, testAuditStreamViaIntegrations]
