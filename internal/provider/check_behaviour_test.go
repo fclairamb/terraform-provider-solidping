@@ -134,6 +134,67 @@ resource "solidping_check" "test" {
 	})
 }
 
+// TestAccCheckResource_inverted covers the inverted result: off by default, set, imported, kept when
+// the configuration drops it, then turned off.
+func TestAccCheckResource_inverted(t *testing.T) {
+	suffix := acctest.RandStringFromCharSet(8, acctest.CharSetAlphaNum)
+	name := "solidping_check.test"
+
+	config := func(extra string) string {
+		return testAccProviderConfig + fmt.Sprintf(`
+resource "solidping_check" "test" {
+  name   = "TF acc inverted %[1]s"
+  slug   = "tf-acc-inverted-%[1]s"
+  type   = "tcp"
+  period = "00:05:00"
+  config = jsonencode({ host = "acme.com", port = 23 })
+%[2]s
+}
+`, suffix, extra)
+	}
+
+	skip := func() (bool, error) { return !serverAtLeast(0, 76), nil }
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy: checkDestroyed("solidping_check", func(ctx context.Context, api *client.Client, rs *terraform.ResourceState) error {
+			_, err := api.GetCheck(ctx, rs.Primary.ID)
+
+			return err
+		}),
+		Steps: []resource.TestStep{
+			{
+				Config: config(""),
+				Check:  resource.TestCheckResourceAttr(name, "inverted", "false"),
+			},
+			{
+				SkipFunc: skip,
+				Config:   config("  inverted = true"),
+				Check:    resource.TestCheckResourceAttr(name, "inverted", "true"),
+			},
+			{
+				SkipFunc:                skip,
+				ResourceName:            name,
+				ImportState:             true,
+				ImportStateIdFunc:       importID(name),
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"config_sensitive"},
+			},
+			{
+				SkipFunc: skip,
+				Config:   config(""),
+				Check:    resource.TestCheckResourceAttr(name, "inverted", "true"),
+			},
+			{
+				SkipFunc: skip,
+				Config:   config("  inverted = false"),
+				Check:    resource.TestCheckResourceAttr(name, "inverted", "false"),
+			},
+		},
+	})
+}
+
 // testAccFirstRegion returns the slug of a cloud region of the test server.
 func testAccFirstRegion(t *testing.T) string {
 	t.Helper()
